@@ -31,7 +31,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from config import BOT_NAME, USER_NAME
+from config import APP_VERSION, BOT_NAME, USER_NAME
 from ui.ambient_wave_overlay import AmbientWaveOverlay, should_show_ambient_overlay
 from ui.dashboard_widgets import TelemetryWorker
 from ui.guidebook_dialog import GuidebookDialog, format_help_tip
@@ -201,6 +201,8 @@ class AlgoraWindow(
     _stream_clear_sig = pyqtSignal()
     _subtitle_sig = pyqtSignal(str, int, object)
     _rl_train_done_sig = pyqtSignal(dict)
+    _update_check_done_sig = pyqtSignal(object, str, bool)
+    _update_ready_sig = pyqtSignal(object, bool)
 
     NAV_ITEMS = [
         ("home", "Home"),
@@ -248,6 +250,10 @@ class AlgoraWindow(
         self._toast_lbl: QLabel | None = None
         self._toast_tmr: QTimer | None = None
         self._guidebook_dlg: GuidebookDialog | None = None
+        self._pending_update = None
+        self._update_check_inflight = False
+        self._update_cancel_ev = threading.Event()
+        self._update_dlg = None
 
         app_inst_css = QApplication.instance()
         if app_inst_css is not None and "QToolTip" not in (app_inst_css.styleSheet() or ""):
@@ -360,6 +366,8 @@ class AlgoraWindow(
         self._stream_clear_sig.connect(self._on_stream_clear)
         self._subtitle_sig.connect(self._apply_live_subtitle)
         self._rl_train_done_sig.connect(self._on_rl_sleep_train_done)
+        self._update_check_done_sig.connect(self._on_update_check_done)
+        self._update_ready_sig.connect(self._on_update_ready_popup)
 
         # Keyboard shortcuts
         QShortcut(QKeySequence("F1"), self).activated.connect(lambda: self._open_guidebook("quick_start"))
@@ -408,8 +416,12 @@ class AlgoraWindow(
         self._setup_wizard_tmr.timeout.connect(self._maybe_show_setup_wizard)
         self._setup_wizard_tmr.start(650)
 
+        self._update_init_tmr = QTimer(self)
+        self._update_init_tmr.setSingleShot(True)
+        self._update_init_tmr.timeout.connect(self._maybe_auto_check_updates)
         if app_inst is not None and app_inst.platformName().lower() not in ("offscreen", "minimal"):
             QTimer.singleShot(800, self._probe_ollama_async)
+            self._update_init_tmr.start(2800)
 
     def _maybe_show_setup_wizard(self):
         if self._closing:
@@ -454,6 +466,183 @@ class AlgoraWindow(
             dlg.raise_()
             dlg.activateWindow()
         return dlg
+
+    def _maybe_auto_check_updates(self):
+        if self._closing:
+            return
+        app_inst = QApplication.instance()
+        if app_inst is not None and app_inst.platformName().lower() in ("offscreen", "minimal"):
+            return
+        from core.app_settings import get_setting
+
+        if bool(get_setting("auto_check_updates", True)):
+            self._check_for_updates(manual=False)
+
+    def _check_for_updates(self, manual: bool = True):
+        if self._closing:
+            return
+        if self._pending_update is not None and self._pending_update.local_setup_path and manual:
+            self._show_update_dialog(self._pending_update)
+            return
+        if self._update_check_inflight:
+            if manual:
+                self._show_toast("Update check already running...", tone="info")
+            return
+        self._update_check_inflight = True
+        if manual:
+            self._set_update_status_text("Checking GitHub Releases for updates...", tone="info")
+
+        def _bg():
+            from core.app_settings import get_setting
+            from core.updater import (
+                download_update_setup,
+                fetch_latest_update,
+                get_cached_setup_path,
+                is_cached_setup_ready,
+            )
+
+            info, status = fetch_latest_update(current_version=APP_VERSION)
+            if self._closing:
+                return
+            if info is None:
+                self._update_check_done_sig.emit(None, status, bool(manual))
+                return
+
+            skipped = str(get_setting("skipped_update_version", "") or "").strip()
+            if not manual and skipped and info.latest_version == skipped:
+                self._update_check_done_sig.emit(info, "skipped_silent", False)
+                return
+
+            cached_path = get_cached_setup_path(info)
+            if is_cached_setup_ready(cached_path, expected_sha256=info.expected_sha256):
+                info.local_setup_path = cached_path
+                info.sha256_verified = bool(info.expected_sha256)
+                self._update_ready_sig.emit(info, bool(manual))
+                return
+
+            if not manual and info.setup_url and bool(get_setting("auto_download_updates", True)):
+                ok, _res = download_update_setup(info, cancel_event=self._update_cancel_ev)
+                if self._closing:
+                    return
+                if ok:
+                    self._update_ready_sig.emit(info, False)
+                else:
+                    self._update_check_done_sig.emit(info, "update_download_failed", False)
+                return
+
+            self._update_check_done_sig.emit(info, status, bool(manual))
+
+        threading.Thread(target=_bg, daemon=True).start()
+
+    def _set_update_status_text(self, message: str, tone: str = "info"):
+        col = {"ok": C.GREEN, "warn": C.ACC2, "err": C.RED}.get(tone, C.PRI)
+        for attr in ("_update_status_lbl", "_about_update_lbl"):
+            lbl = getattr(self, attr, None)
+            if lbl is not None:
+                lbl.setText(message)
+                lbl.setStyleSheet(f"color: {col}; background: transparent;")
+
+    def _sync_update_controls(self):
+        pending = getattr(self, "_pending_update", None)
+        if pending is not None and pending.local_setup_path:
+            btn_txt = f" Install Update (v{pending.latest_version})"
+            msg = f"v{pending.latest_version} downloaded & ready to install."
+            tone = "ok"
+        elif pending is not None:
+            btn_txt = f" Update Available (v{pending.latest_version})"
+            msg = f"Update available: v{pending.current_version} -> v{pending.latest_version}"
+            tone = "warn"
+        else:
+            btn_txt = " Check for Updates"
+            msg = f"Current version: v{APP_VERSION}"
+            tone = "info"
+
+        for attr in ("_check_update_btn", "_about_check_update_btn"):
+            b = getattr(self, attr, None)
+            if b is not None:
+                b.setText(btn_txt)
+        if pending is not None:
+            self._set_update_status_text(msg, tone=tone)
+
+    def _on_update_ready_popup(self, info, manual: bool):
+        self._update_check_inflight = False
+        if self._closing or info is None:
+            return
+        from core.app_settings import get_setting, set_setting
+
+        self._pending_update = info
+        self._sync_update_controls()
+        if not manual:
+            last_notified = str(get_setting("last_notified_update_version", "") or "").strip()
+            if last_notified == info.latest_version:
+                return
+            set_setting("last_notified_update_version", info.latest_version)
+
+        self.add_message("system", f"Update v{info.latest_version} downloaded and ready to install.")
+        self._show_update_dialog(info, show=True)
+
+    def _on_update_check_done(self, info, status: str, manual: bool):
+        self._update_check_inflight = False
+        if self._closing:
+            return
+        if info is not None:
+            self._pending_update = info
+            self._sync_update_controls()
+            if manual:
+                self._show_update_dialog(info, show=True)
+            return
+
+        self._sync_update_controls()
+        if not manual:
+            return
+        if status == "up_to_date":
+            msg = f"You are running the latest version (v{APP_VERSION})."
+            self._set_update_status_text(msg, tone="ok")
+            self._show_toast(msg, tone="ok")
+        else:
+            msg = "Could not reach GitHub Releases right now."
+            self._set_update_status_text(msg, tone="warn")
+            self._show_toast(msg, tone="warn")
+
+    def _show_update_dialog(self, info, show: bool = True):
+        from ui.update_dialog import UpdateAvailableDialog
+
+        old = getattr(self, "_update_dlg", None)
+        if old is not None:
+            try:
+                old.close()
+            except Exception:
+                pass
+        dlg = UpdateAvailableDialog(
+            info=info,
+            on_install_now=self._apply_downloaded_update,
+            on_skip_version=self._skip_update_version,
+            parent=self,
+        )
+        self._update_dlg = dlg
+        if show and not self._closing:
+            dlg.show()
+            dlg.raise_()
+            dlg.activateWindow()
+        return dlg
+
+    def _skip_update_version(self, ver: str):
+        from core.app_settings import set_setting
+
+        set_setting("skipped_update_version", str(ver or "").strip())
+        self._show_toast(f"Skipped update reminders for v{ver}.", tone="info")
+
+    def _apply_downloaded_update(self, info):
+        from core.updater import launch_windows_updater
+
+        path = getattr(info, "local_setup_path", "") or ""
+        ok, msg = launch_windows_updater(path, silent=True)
+        if not ok:
+            self.add_message("system", f"[WARN] {msg}")
+            self._show_toast(msg, tone="err")
+            return
+        self.add_message("system", f"Launching installer v{info.latest_version} and restarting...")
+        self._quit_app()
 
     def _init_system_tray(self):
         app_inst = QApplication.instance()
@@ -515,6 +704,13 @@ class AlgoraWindow(
         self._closing = True
         self._listening = False
         self._mic_session_id += 1
+        uc = getattr(self, "_update_cancel_ev", None)
+        if uc is not None:
+            uc.set()
+        udlg = getattr(self, "_update_dlg", None)
+        if udlg is not None:
+            udlg.hide()
+            udlg.close()
         app_inst = QApplication.instance()
         if app_inst is not None:
             try:
@@ -535,7 +731,7 @@ class AlgoraWindow(
         tray = getattr(self, "_tray_icon", None)
         if tray is not None:
             tray.hide()
-        for tmr_attr in ("_clock_tmr", "_weather_init_tmr", "_setup_wizard_tmr", "_toast_tmr"):
+        for tmr_attr in ("_clock_tmr", "_weather_init_tmr", "_setup_wizard_tmr", "_update_init_tmr", "_toast_tmr"):
             tmr = getattr(self, tmr_attr, None)
             if tmr is not None and tmr.isActive():
                 tmr.stop()
@@ -1261,6 +1457,7 @@ class AlgoraWindow(
             ("Action: Toggle Compact Mini-Mode (Ctrl+M)", self._toggle_compact_mode),
             ("Action: Toggle Zero-LLM / Auto Router", self._toggle_zero_llm_quick),
             ("Action: Test Microphone Live", self._test_mic),
+            ("System: Check for Updates", lambda: self._check_for_updates(manual=True)),
             ("Help: Open English User Guidebook (F1)", lambda: self._open_guidebook("quick_start")),
             ("Action: Quit A.L.G.O.R.A (Ctrl+Q)", self._quit_app),
         ]

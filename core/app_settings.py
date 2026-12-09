@@ -41,6 +41,10 @@ _DEFAULT_SETTINGS = {
     "setup_completed": False,
     "startup_greeting_lang": "en", # "en" | "bn"
     "user_gender": "male",         # "male" -> Sir/স্যার | "female" -> Madam/ম্যাডাম
+    "auto_check_updates": True,
+    "auto_download_updates": True,
+    "skipped_update_version": "",
+    "last_notified_update_version": "",
 }
 
 _lock = Lock()

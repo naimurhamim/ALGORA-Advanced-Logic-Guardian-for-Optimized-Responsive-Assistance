@@ -61,6 +61,10 @@ BOT_NAME        = os.getenv("BOT_NAME", "Algora")
 BOT_FULL_NAME   = "Advanced Logic Guardian for Optimized Responsive Assistance"
 BOT_ALT_MEANING = "Algorithmic Oral / Algorithmic Voice"
 CREATOR_NAME    = "MD Naimur Rashid"
+APP_VERSION       = "2.0.0"
+GITHUB_REPO_OWNER = "naimurhamim"
+GITHUB_REPO_NAME  = "ALGORA-Advanced-Logic-Guardian-for-Optimized-Responsive-Assistance"
+UPDATES_DIR       = os.path.join(USER_DATA_ROOT, "updates")
 
 # LLM
 LLM_PROVIDER   = os.getenv("LLM_PROVIDER", "ollama")   # "openai" or "ollama"

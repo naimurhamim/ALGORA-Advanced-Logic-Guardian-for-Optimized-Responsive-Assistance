@@ -420,6 +420,14 @@ class SettingsViewMixin:
         self._chk_set_barge.toggled.connect(lambda ch: set_setting("voice_barge_in", bool(ch)))
         pref_body.addWidget(self._chk_set_barge)
 
+        self._chk_set_autoupdate = QCheckBox("Automatically check & download app updates in background (GitHub Releases)")
+        self._chk_set_autoupdate.setFont(QFont(FONT_UI, 8))
+        self._chk_set_autoupdate.setStyleSheet(cb_css)
+        self._chk_set_autoupdate.toggled.connect(
+            lambda ch: (set_setting("auto_check_updates", bool(ch)), set_setting("auto_download_updates", bool(ch)))
+        )
+        pref_body.addWidget(self._chk_set_autoupdate)
+
         tools_row = QHBoxLayout()
         tools_row.setSpacing(10)
         self._open_setup_wizard_btn = QPushButton(" Run Setup Wizard")
@@ -445,8 +453,34 @@ class SettingsViewMixin:
         )
         self._diagnostics_btn.clicked.connect(self._ui_show_diagnostics)
         tools_row.addWidget(self._diagnostics_btn)
+
+        self._check_update_btn = QPushButton(" Check for Updates")
+        self._check_update_btn.setIcon(svg_icon("download", C.GREEN, 13))
+        self._check_update_btn.setFixedHeight(32)
+        self._check_update_btn.setFont(QFont(FONT_UI, 8, QFont.Weight.Bold))
+        self._check_update_btn.setToolTip(
+            format_help_tip(
+                "Check for App Updates",
+                "Compares your installed A.L.G.O.R.A version against the latest GitHub Release and downloads verified updates cleanly.",
+                "Click to check immediately, or leave background auto-updates enabled above.",
+            )
+        )
+        self._check_update_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._check_update_btn.setStyleSheet(
+            f"QPushButton {{ background: {C.PANEL2}; color: {C.GREEN}; border: 1px solid {C.BORDER_B}; border-radius: 7px; padding: 0 14px; }}"
+            f"QPushButton:hover {{ border-color: {C.GREEN}; background: {C.PRI_GHO}; }}"
+        )
+        self._check_update_btn.clicked.connect(lambda: self._check_for_updates(manual=True))
+        tools_row.addWidget(self._check_update_btn)
         tools_row.addStretch()
         pref_body.addLayout(tools_row)
+
+        from config import APP_VERSION
+
+        self._update_status_lbl = QLabel(f"Current version: v{APP_VERSION} (Background update check enabled)")
+        self._update_status_lbl.setFont(QFont(FONT_MONO, 8))
+        self._update_status_lbl.setStyleSheet(f"color: {C.TEXT_MED}; background: transparent;")
+        pref_body.addWidget(self._update_status_lbl)
 
         priv_lbl = QLabel(
             "Privacy Guarantee: Your encrypted API keys, voice history, notes, and local RAG index stay 100% on your PC."
@@ -506,10 +540,14 @@ class SettingsViewMixin:
             (self._chk_set_overlay, "ambient_wave_overlay"),
             (self._chk_set_tray, "minimize_to_tray"),
             (self._chk_set_barge, "voice_barge_in"),
+            (self._chk_set_autoupdate, "auto_check_updates"),
         ):
             chk.blockSignals(True)
             chk.setChecked(bool(get_setting(key, True)))
             chk.blockSignals(False)
+
+        if hasattr(self, "_sync_update_controls"):
+            self._sync_update_controls()
 
     def _refresh_settings_tab(self):
         """Backwards-compatible fast in-place sync for Settings and AI Brain views."""

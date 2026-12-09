@@ -46,6 +46,8 @@ $forbiddenRelPaths = @(
     "data\app_settings.json",
     "data\persona_profile.json",
     "data\notes.json",
+    "updates",
+    "data\updates",
     "_internal\data\history.json",
     "_internal\data\command_diagnostics.jsonl",
     "_internal\data\rl_brain.db",

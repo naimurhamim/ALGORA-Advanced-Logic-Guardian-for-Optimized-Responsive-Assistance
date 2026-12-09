@@ -723,6 +723,7 @@ class TestHeadlessPyQtUI(unittest.TestCase):
             os.path.join("ui", "quick_command_bar.py"),
             os.path.join("ui", "setup_wizard.py"),
             os.path.join("ui", "guidebook_dialog.py"),
+            os.path.join("ui", "update_dialog.py"),
             os.path.join("ui", "hex_hud.py"),
             os.path.join("ui", "dashboard_widgets.py"),
             os.path.join("ui", "icons.py"),
@@ -746,6 +747,7 @@ class TestHeadlessPyQtUI(unittest.TestCase):
             os.path.join("core", "personal_knowledge.py"),
             os.path.join("core", "self_learner.py"),
             os.path.join("core", "dataset_exporter.py"),
+            os.path.join("core", "updater.py"),
             os.path.join("plugins", "morning_briefing.py"),
             os.path.join("plugins", "pomodoro_focus.py"),
             "run_algora.py",
@@ -5780,6 +5782,135 @@ class TestNeuralRLBrainStep2(unittest.TestCase):
 
             dlg.filter_topics("")
             self.assertEqual(dlg._topic_list.count(), len(GUIDEBOOK_SECTIONS))
+        finally:
+            if dlg is not None:
+                dlg.close()
+            if win is not None:
+                win.shutdown()
+                win.close()
+            _app.processEvents()
+
+    def test_auto_updater_version_compare_sha256_download_and_dialog(self):
+        import hashlib
+        import tempfile
+        from types import SimpleNamespace
+        from PyQt6.QtWidgets import QApplication
+        from core.learner import Learner
+        from core.updater import (
+            UpdateInfo,
+            download_update_setup,
+            fetch_latest_update,
+            is_newer_version,
+            parse_sha256sums,
+        )
+        from ui.algora_app import AlgoraWindow
+
+        self.assertTrue(is_newer_version("v2.1.0", "2.0.0"))
+        self.assertTrue(is_newer_version("2.0.1", "v2.0"))
+        self.assertFalse(is_newer_version("v2.0", "2.0.0"))
+        self.assertFalse(is_newer_version("1.9.9", "2.0.0"))
+        self.assertFalse(is_newer_version("v2.0.0-beta", "2.0.0"))
+
+        payload_bytes = b"MZ" + (b"ALGORA_SETUP_PAYLOAD" * 600)
+        good_sha = hashlib.sha256(payload_bytes).hexdigest()
+        release_json = {
+            "tag_name": "v2.1.0",
+            "name": "A.L.G.O.R.A v2.1.0",
+            "body": "## What's New\n- Always-On Assistant Mode\n- Faster Startup",
+            "html_url": "https://github.com/example/releases/tag/v2.1.0",
+            "assets": [
+                {
+                    "name": "ALGORA-2.1-Windows-Portable.zip",
+                    "size": 120000000,
+                    "browser_download_url": "https://example.invalid/ALGORA-2.1-Windows-Portable.zip",
+                },
+                {
+                    "name": "ALGORA-2.1-Windows-Setup.exe",
+                    "size": len(payload_bytes),
+                    "browser_download_url": "https://example.invalid/ALGORA-2.1-Windows-Setup.exe",
+                },
+                {
+                    "name": "SHA256SUMS.txt",
+                    "size": 180,
+                    "browser_download_url": "https://example.invalid/SHA256SUMS.txt",
+                },
+            ],
+        }
+        sums_txt = f"{good_sha}  ALGORA-2.1-Windows-Setup.exe\n{'0'*64}  ALGORA-2.1-Windows-Portable.zip\n"
+        self.assertEqual(parse_sha256sums(sums_txt, "ALGORA-2.1-Windows-Setup.exe"), good_sha)
+
+        def _fake_get(url, _hdrs, _timeout):
+            if url.endswith("/releases/latest"):
+                return SimpleNamespace(status_code=200, json=lambda: release_json, text="")
+            return SimpleNamespace(status_code=200, text=sums_txt)
+
+        info, status = fetch_latest_update(current_version="2.0.0", http_get=_fake_get)
+        self.assertEqual(status, "update_available")
+        self.assertIsNotNone(info)
+        self.assertEqual(info.setup_name, "ALGORA-2.1-Windows-Setup.exe")
+        self.assertEqual(info.expected_sha256, good_sha)
+
+        class _FakeStreamCtx:
+            def __init__(self, data: bytes):
+                self._data = data
+                self.status_code = 200
+                self.headers = {"content-length": str(len(data))}
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def iter_bytes(self, chunk_size=131072):
+                for i in range(0, len(self._data), chunk_size):
+                    yield self._data[i : i + chunk_size]
+
+        stream_calls = 0
+        with tempfile.TemporaryDirectory() as tmpdir:
+            def _good_stream(_u, _h):
+                nonlocal stream_calls
+                stream_calls += 1
+                return _FakeStreamCtx(payload_bytes)
+
+            ok1, path1 = download_update_setup(info, updates_dir=tmpdir, stream_get=_good_stream, min_bytes=100)
+            self.assertTrue(ok1, path1)
+            self.assertTrue(os.path.isfile(path1))
+            self.assertTrue(info.sha256_verified)
+            self.assertEqual(stream_calls, 1)
+
+            # Second call reuses verified cache without network stream
+            ok2, path2 = download_update_setup(info, updates_dir=tmpdir, stream_get=_good_stream, min_bytes=100)
+            self.assertTrue(ok2)
+            self.assertEqual(path1, path2)
+            self.assertEqual(stream_calls, 1)
+
+            # Corrupt bytes must fail SHA-256 verification and clean .part
+            bad_info = UpdateInfo(**{**info.__dict__, "setup_name": "ALGORA-2.2-Windows-Setup.exe", "local_setup_path": ""})
+            ok_bad, msg_bad = download_update_setup(
+                bad_info,
+                updates_dir=tmpdir,
+                stream_get=lambda _u, _h: _FakeStreamCtx(b"CORRUPT_DATA"),
+                min_bytes=1,
+            )
+            self.assertFalse(ok_bad)
+            self.assertIn("SHA-256", msg_bad)
+            self.assertFalse(os.path.exists(os.path.join(tmpdir, "ALGORA-2.2-Windows-Setup.exe.part")))
+
+        _app = QApplication.instance() or QApplication(sys.argv)
+        win = None
+        dlg = None
+        try:
+            win = AlgoraWindow(on_command=lambda _t: None, learner=Learner())
+            self.assertIsNotNone(getattr(win, "_check_update_btn", None))
+            self.assertIsNotNone(getattr(win, "_about_check_update_btn", None))
+            self.assertIsNotNone(getattr(win, "_chk_set_autoupdate", None))
+            dlg = win._show_update_dialog(info, show=False)
+            self.assertIn("2.1.0", dlg.windowTitle())
+            self.assertIn("SHA-256 Verified", dlg._status_pill.text())
+            self.assertIn("Update", dlg._install_btn.text())
+            self.assertIn("Restart Now", dlg._install_btn.text())
+            self.assertIn("Always-On Assistant Mode", dlg._notes_view.toPlainText())
         finally:
             if dlg is not None:
                 dlg.close()

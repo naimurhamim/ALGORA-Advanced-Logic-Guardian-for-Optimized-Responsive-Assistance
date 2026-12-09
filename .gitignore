@@ -23,6 +23,7 @@ __pycache__/
 # ALL runtime user data, SQLite/RL databases, logs, caches & local models
 data/*
 !data/.gitkeep
+updates/
 models/
 *.db
 *.db-wal
