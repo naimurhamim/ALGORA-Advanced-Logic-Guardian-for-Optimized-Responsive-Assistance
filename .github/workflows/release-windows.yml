@@ -1,0 +1,53 @@
+name: Release Windows Setup
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install dependencies and PyInstaller
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Run automated test suite
+        env:
+          QT_QPA_PLATFORM: offscreen
+          CI: "true"
+        run: |
+          python test_algora_suite.py
+
+      - name: Install Inno Setup 6
+        run: choco install innosetup -y
+
+      - name: Build Windows Setup EXE & Portable ZIP
+        shell: pwsh
+        run: .\build_windows.ps1
+
+      - name: Upload GitHub Release Artifacts
+        uses: softprops/action-gh-release@v2
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        with:
+          files: |
+            Output/ALGORA-2.0-Windows-Setup.exe
+            Output/ALGORA-2.0-Windows-Portable.zip
+            Output/SHA256SUMS.txt
+          generate_release_notes: true
