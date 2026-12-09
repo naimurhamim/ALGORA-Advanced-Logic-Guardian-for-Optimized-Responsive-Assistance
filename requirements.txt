@@ -1,0 +1,29 @@
+PyQt6
+edge-tts
+pygame
+SpeechRecognition
+PyAudio
+pyttsx3
+httpx
+requests
+python-dotenv
+pyautogui
+pyperclip
+pywinctl
+pywin32
+psutil
+mss
+Pillow
+pytesseract
+rapidfuzz
+simpleeval
+numpy
+pypdf
+python-docx
+openai
+groq
+anthropic
+cohere
+gTTS
+# Optional local GGUF engine (requires MSVC C++ Build Tools on Windows); Ollama is default:
+# llama-cpp-python

@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="orbitGrad" x1="15%" y1="85%" x2="85%" y2="15%">
+      <stop offset="0%" stop-color="#2E8BFF"/>
+      <stop offset="55%" stop-color="#00B8FF"/>
+      <stop offset="100%" stop-color="#00D4FF"/>
+    </linearGradient>
+    <linearGradient id="leftFacet" x1="20%" y1="10%" x2="80%" y2="90%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#D8F7FF"/>
+    </linearGradient>
+    <linearGradient id="rightFacet" x1="15%" y1="15%" x2="85%" y2="85%">
+      <stop offset="0%" stop-color="#BCEFFF"/>
+      <stop offset="100%" stop-color="#7EE2FF"/>
+    </linearGradient>
+    <radialGradient id="coreHalo" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#22E58B" stop-opacity="0.70"/>
+      <stop offset="55%" stop-color="#22E58B" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#00D4FF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="coreDot" x1="20%" y1="15%" x2="85%" y2="85%">
+      <stop offset="0%" stop-color="#4FFFA8"/>
+      <stop offset="55%" stop-color="#22E58B"/>
+      <stop offset="100%" stop-color="#00D4FF"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Broken diagonal-gap Orbital Ring -->
+  <path d="M 111.8 346.1 A 170 170 0 0 1 360.7 122.0"
+        fill="none" stroke="url(#orbitGrad)" stroke-width="18" stroke-linecap="butt"/>
+  <path d="M 400.2 165.9 A 170 170 0 0 1 151.3 390.0"
+        fill="none" stroke="url(#orbitGrad)" stroke-width="18" stroke-linecap="butt"/>
+
+  <!-- Left facet of Delta A -->
+  <path d="M 256 140 L 152 316 L 164 333 L 256 297 L 256 277 L 200 298 L 256 204 Z"
+        fill="url(#leftFacet)"/>
+
+  <!-- Right facet of Delta A -->
+  <path d="M 256 140 L 360 316 L 348 333 L 256 297 L 256 277 L 312 298 L 256 204 Z"
+        fill="url(#rightFacet)"/>
+
+  <!-- Glowing Emerald-Cyan Heart Core -->
+  <circle cx="256" cy="256" r="46" fill="url(#coreHalo)"/>
+  <circle cx="256" cy="256" r="22" fill="url(#coreDot)"/>
+</svg>

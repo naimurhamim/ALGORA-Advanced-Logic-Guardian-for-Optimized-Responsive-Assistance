@@ -1,0 +1,59 @@
+# Secrets & local environment
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+*.p12
+secrets.*
+credentials*.json
+
+# Virtual environments & caches
+venv/
+venv2/
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.egg-info/
+.pytest_cache/
+
+# ALL runtime user data, SQLite/RL databases, logs, caches & local models
+data/*
+!data/.gitkeep
+models/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.npz
+*.jsonl
+*.gguf
+*.bin
+*.mp3
+*.wav
+
+# Packaging, Windows installer outputs & compiled artifacts
+build/
+dist/
+Output/
+scratch/
+*.exe
+*.msi
+*.zip
+*.lnk
+*.spec.bak
+SHA256SUMS.txt
+
+# Editor / OS clutter & debug captures
+.vscode/
+.idea/
+*.log
+*.tmp
+*.bak
+debug_*.png
+Thumbs.db
+Desktop.ini
