@@ -675,7 +675,9 @@ class LLMRouter:
 
     def _local_model_available(self) -> bool:
         try:
-            from core.local_llm import DEFAULT_MODEL, LOCAL_MODELS, MODELS_DIR
+            from core.local_llm import DEFAULT_MODEL, LOCAL_MODELS, MODELS_DIR, get_linked_gguf_path
+            if get_linked_gguf_path():
+                return True
             cfg = LOCAL_MODELS.get(DEFAULT_MODEL)
             if not cfg:
                 return False

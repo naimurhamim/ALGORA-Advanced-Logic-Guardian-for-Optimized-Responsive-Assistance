@@ -139,11 +139,15 @@ def is_ollama_running(timeout: float = 0.6) -> bool:
         return False
 
 
-def list_disk_installed_models() -> list[str]:
+def list_disk_installed_models(extra_dirs: list[str] | None = None) -> list[str]:
     """Scan local Ollama manifests on disk (<1ms) so installed models show even when daemon is stopped."""
     dirs: list[str] = []
     seen_dirs: set[str] = set()
-    for cand in (resolve_ollama_models_dir(), os.path.join(os.path.expanduser("~"), ".ollama", "models")):
+    candidates = [resolve_ollama_models_dir(), os.path.join(os.path.expanduser("~"), ".ollama", "models")]
+    for ed in (extra_dirs or []):
+        if ed:
+            candidates.extend([ed, os.path.join(ed, "models")])
+    for cand in candidates:
         if cand:
             norm = os.path.normcase(os.path.abspath(cand))
             if norm not in seen_dirs and os.path.isdir(cand):
@@ -430,6 +434,7 @@ RECOMMENDED_OLLAMA_MODELS: list[dict] = [
     {
         "name": "qwen3:4b-instruct-2507-q4_K_M",
         "size": "~2.5 GB",
+        "size_gb": 2.5,
         "tier": "4GB+ GPU",
         "desc": "Best fast Bangla & English",
         "vision": False,
@@ -437,6 +442,7 @@ RECOMMENDED_OLLAMA_MODELS: list[dict] = [
     {
         "name": "qwen2.5:3b",
         "size": "~1.9 GB",
+        "size_gb": 1.9,
         "tier": "8GB+ RAM",
         "desc": "Balanced lightweight bilingual",
         "vision": False,
@@ -444,6 +450,7 @@ RECOMMENDED_OLLAMA_MODELS: list[dict] = [
     {
         "name": "qwen2.5:1.5b",
         "size": "~1.0 GB",
+        "size_gb": 1.0,
         "tier": "Low-RAM CPU",
         "desc": "Ultra-fast compact offline model",
         "vision": False,
@@ -451,8 +458,41 @@ RECOMMENDED_OLLAMA_MODELS: list[dict] = [
     {
         "name": "qwen2.5vl:3b",
         "size": "~3.2 GB",
+        "size_gb": 3.2,
         "tier": "4GB+ GPU Vision",
         "desc": "Offline screen reader & error vision",
+        "vision": True,
+    },
+    {
+        "name": "qwen3:8b",
+        "size": "~5.2 GB",
+        "size_gb": 5.2,
+        "tier": "8-12GB GPU",
+        "desc": "Flagship mid-range reasoning & coding",
+        "vision": False,
+    },
+    {
+        "name": "qwen2.5:7b",
+        "size": "~4.7 GB",
+        "size_gb": 4.7,
+        "tier": "8-12GB GPU",
+        "desc": "Strong bilingual Bangla + JSON reliability",
+        "vision": False,
+    },
+    {
+        "name": "qwen3:14b",
+        "size": "~9.0 GB",
+        "size_gb": 9.0,
+        "tier": "16GB+ GPU",
+        "desc": "Workstation-grade deep reasoning & code",
+        "vision": False,
+    },
+    {
+        "name": "qwen2.5vl:7b",
+        "size": "~6.0 GB",
+        "size_gb": 6.0,
+        "tier": "10GB+ GPU Vision",
+        "desc": "High-detail offline UI/code screen vision",
         "vision": True,
     },
 ]

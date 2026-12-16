@@ -33,6 +33,7 @@ from voice.tts import (
     reset_interrupt_flag,
     set_speech_level_callback,
     set_subtitle_callback,
+    shutdown_tts,
     speak,
     stop_speaking,
     was_interrupted,
@@ -74,13 +75,17 @@ def main():
     except Exception:
         pass
 
-    cmd_queue: queue.Queue[str] = queue.Queue()
+    cmd_queue: queue.Queue[str | None] = queue.Queue()
     app: AlgoraQtApp | None = None
+    app_closing = threading.Event()
     turn_lock = threading.Lock()
     active_cancel: dict[str, threading.Event | None] = {"ev": None}
     active_speaker: dict[str, StreamingSpeaker | None] = {"sp": None}
+    welcome_tmr: QTimer | None = None
 
     def _enqueue(text: str):
+        if app_closing.is_set():
+            return
         with turn_lock:
             ev = active_cancel["ev"]
             sp = active_speaker["sp"]
@@ -95,21 +100,24 @@ def main():
         cmd_queue.put(text)
 
     def on_notify(msg: str):
-        if app is None:
+        if app is None or app_closing.is_set():
             return
         app.add_message("system", msg)
 
         def _speak_notify():
+            if app_closing.is_set():
+                return
             try:
                 app.mark_processing(False)
                 app.record_speaking_reply(msg)
                 app.set_state("SPEAKING")
-                speak(msg)
+                if not app_closing.is_set():
+                    speak(msg)
             finally:
-                interrupted = was_interrupted()
+                interrupted = was_interrupted() or app_closing.is_set()
                 cd = 0.0 if (interrupted or not cmd_queue.empty()) else 0.55
                 app.mark_command_done(last_reply=msg, cooldown_sec=cd)
-                if not interrupted:
+                if not interrupted and not app_closing.is_set():
                     idle_state = "LISTENING" if app.window._listening else "READY"
                     app.set_state(idle_state)
 
@@ -134,10 +142,42 @@ def main():
     brain.on_step = on_agent_step
     brain.on_correction = lambda raw, fixed: app.add_message("system", f'[Corrected] "{raw}" -> "{fixed}"')
 
-    def _command_worker():
+    def _shutdown_runtime():
+        if app_closing.is_set():
+            return
+        app_closing.set()
+        if welcome_tmr is not None and welcome_tmr.isActive():
+            try:
+                welcome_tmr.stop()
+            except Exception:
+                pass
+        with turn_lock:
+            ev = active_cancel["ev"]
+            sp = active_speaker["sp"]
+        if ev is not None:
+            ev.set()
+        if sp is not None:
+            sp.cancel()
+        set_speech_level_callback(None)
+        set_subtitle_callback(None)
+        shutdown_tts()
+        try:
+            brain.timers.cancel_all()
+        except Exception:
+            pass
         while True:
+            try:
+                cmd_queue.get_nowait()
+                cmd_queue.task_done()
+            except queue.Empty:
+                break
+        cmd_queue.put(None)
+
+    def _command_worker():
+        while not app_closing.is_set():
             text = cmd_queue.get()
-            if text is None:
+            if text is None or app_closing.is_set():
+                cmd_queue.task_done()
                 break
             response = ""
             turn_cancel = threading.Event()
@@ -157,11 +197,15 @@ def main():
 
             reset_interrupt_flag()
             brain.on_stream_chunk = lambda chunk, _sp=speaker, _tc=turn_cancel: (
-                app.stream_bot_chunk(chunk),
-                _sp.feed(chunk) if (_sp is not None and not _tc.is_set() and not was_interrupted()) else None,
+                None
+                if app_closing.is_set()
+                else (
+                    app.stream_bot_chunk(chunk),
+                    _sp.feed(chunk) if (_sp is not None and not _tc.is_set() and not was_interrupted()) else None,
+                )
             )
             brain.on_should_cancel = lambda _tc=turn_cancel: (
-                _tc.is_set() or was_interrupted() or not cmd_queue.empty()
+                app_closing.is_set() or _tc.is_set() or was_interrupted() or not cmd_queue.empty()
             )
 
             try:
@@ -176,6 +220,11 @@ def main():
                     response = f"একটা সমস্যা হয়েছে: {str(ex)[:100]}"
                 finally:
                     app.mark_processing(False)
+
+                if app_closing.is_set() or turn_cancel.is_set():
+                    if speaker is not None:
+                        speaker.cancel()
+                    continue
 
                 app.clear_bot_stream()
                 if not response:
@@ -192,18 +241,24 @@ def main():
                 app.record_speaking_reply(response)
 
                 if speaker is not None and speaker.has_activity():
-                    if not turn_cancel.is_set() and not was_interrupted() and cmd_queue.empty():
+                    if not app_closing.is_set() and not turn_cancel.is_set() and not was_interrupted() and cmd_queue.empty():
                         speaker.finish(wait=True)
                     else:
                         speaker.cancel()
-                elif response.strip() and cmd_queue.empty() and not turn_cancel.is_set() and not was_interrupted():
+                elif (
+                    response.strip()
+                    and not app_closing.is_set()
+                    and cmd_queue.empty()
+                    and not turn_cancel.is_set()
+                    and not was_interrupted()
+                ):
                     try:
                         app.set_state("SPEAKING")
                         speak(response)
                     except Exception as e:
                         print(f"speak error: {e}")
 
-                if not was_interrupted() and not turn_cancel.is_set():
+                if not app_closing.is_set() and not was_interrupted() and not turn_cancel.is_set():
                     idle_state = "LISTENING" if app.window._listening else "READY"
                     app.set_state(idle_state)
             except Exception as e:
@@ -224,38 +279,46 @@ def main():
                         active_speaker["sp"] = None
                 brain.on_stream_chunk = None
                 brain.on_should_cancel = None
-                interrupted = was_interrupted() or turn_cancel.is_set()
+                interrupted = app_closing.is_set() or was_interrupted() or turn_cancel.is_set()
                 cd = 0.0 if (interrupted or not cmd_queue.empty()) else 0.55
                 app.mark_command_done(last_reply=response, cooldown_sec=cd)
                 cmd_queue.task_done()
 
     threading.Thread(target=_command_worker, daemon=True).start()
     app.window.on_command = _enqueue
+    app.window.on_shutdown = _shutdown_runtime
+    app.app.aboutToQuit.connect(_shutdown_runtime)
 
     def _welcome():
+        if app_closing.is_set():
+            return
         msg = ""
         try:
             msg = build_welcome_greeting()
+            if app_closing.is_set():
+                return
             app.mark_processing(False)
             app.record_speaking_reply(msg)
             app.add_message("bot", msg)
             app.set_state("SPEAKING")
             speak(msg)
-            if not was_interrupted():
+            if not app_closing.is_set() and not was_interrupted():
                 app.set_state("LISTENING" if app.window._listening else "READY")
         except Exception as e:
             print(f"welcome error: {e}")
         finally:
-            cd = 0.0 if (was_interrupted() or not cmd_queue.empty()) else 0.55
+            cd = 0.0 if (app_closing.is_set() or was_interrupted() or not cmd_queue.empty()) else 0.55
             app.mark_command_done(last_reply=msg, cooldown_sec=cd)
 
-    QTimer.singleShot(800, lambda: threading.Thread(target=_welcome, daemon=True).start())
+    welcome_tmr = QTimer(app.window)
+    welcome_tmr.setSingleShot(True)
+    welcome_tmr.timeout.connect(lambda: threading.Thread(target=_welcome, daemon=True).start() if not app_closing.is_set() else None)
+    welcome_tmr.start(800)
 
     try:
         app.run()
     finally:
-        set_speech_level_callback(None)
-        set_subtitle_callback(None)
+        _shutdown_runtime()
 
 
 if __name__ == "__main__":

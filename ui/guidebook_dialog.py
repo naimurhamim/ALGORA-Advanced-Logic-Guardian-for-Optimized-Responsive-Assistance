@@ -212,7 +212,9 @@ GUIDEBOOK_SECTIONS: list[dict] = [
             "Get a free API key from Groq (console.groq.com/keys, starts with gsk_), Google Gemini (aistudio.google.com/apikey, starts with AIza or AQ.), or OpenRouter (openrouter.ai/keys, starts with sk-or-v1-).",
             "Go to Brain -> Smart Quick-Add Any API Key, paste 1 or more keys (comma or newline separated for automatic rate-limit backup), and click 'Auto-Detect & Connect'.",
             "A.L.G.O.R.A automatically identifies each provider, pings it live, picks the best free model, and adds its card under Connected Cloud AI Providers.",
-            "Optional Offline AI: In Box 4 (Offline Local AI Engine), click '1-Click Install Ollama', pull a recommended model (such as qwen2.5:7b or llama3.2:3b), and choose LOCAL GPU (OFFLINE) if you want zero internet usage.",
+            "Optional Offline AI: Open Settings -> PC Hardware Analyzer (or Setup Wizard Step 2) to scan your CPU, RAM, GPU VRAM, and free disk drives automatically before choosing a local model.",
+            "Auto-Scan Existing LLMs: Already have Ollama, LM Studio, Jan, or .gguf models on your PC? Click 'Browse Model Folder...' or 'Link / Use Selected' to reuse them at 0 GB extra disk cost.",
+            "Low-End PC Warning & Custom Storage Drive: PCs with <= 8 GB RAM and no dedicated GPU show a clear advisory recommending Free Cloud APIs (Groq/Gemini) + Zero-API Core to avoid lag, and you can switch model storage off C: to another drive anytime.",
             "Keep AUTO FAILOVER selected so A.L.G.O.R.A uses fast cloud APIs when available and switches to backup keys or Local GPU automatically if limits hit.",
         ],
         "examples": [

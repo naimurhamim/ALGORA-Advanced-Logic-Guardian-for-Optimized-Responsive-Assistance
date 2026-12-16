@@ -46,6 +46,36 @@ LOCAL_MODELS = {
 DEFAULT_MODEL = "qwen25-3b"
 
 
+def get_linked_gguf_path() -> str | None:
+    """Return user-linked external .gguf path (0 extra disk copy) if valid and present."""
+    candidates: list[str] = []
+    try:
+        from core.app_settings import get_setting
+
+        s_path = str(get_setting("local_gguf_path", "") or "").strip()
+        if s_path:
+            candidates.append(s_path)
+    except Exception:
+        pass
+    try:
+        from core.env_manager import get_env
+
+        e_path = str(get_env("LOCAL_LLM_GGUF_PATH", "") or "").strip()
+        if e_path:
+            candidates.append(e_path)
+    except Exception:
+        pass
+    env_p = (os.getenv("LOCAL_LLM_GGUF_PATH", "") or "").strip()
+    if env_p:
+        candidates.append(env_p)
+
+    for raw in candidates:
+        abs_p = os.path.abspath(raw)
+        if abs_p.lower().endswith(".gguf") and os.path.isfile(abs_p):
+            return abs_p
+    return None
+
+
 def list_local_models() -> list:
     """Returns [(key, label, downloaded)]"""
     out = []
@@ -103,11 +133,24 @@ class LocalLLM:
         from llama_cpp import Llama
 
         chosen = _pick_downloaded_model(model_key)
-        m = LOCAL_MODELS[chosen]
-        path = MODELS_DIR / m["filename"]
+        linked_path = get_linked_gguf_path()
+        m = LOCAL_MODELS.get(chosen) or LOCAL_MODELS[DEFAULT_MODEL]
+        in_dir_path = MODELS_DIR / m["filename"]
+
+        if model_key == "linked" and linked_path:
+            path = Path(linked_path)
+            chosen = "linked"
+        elif in_dir_path.exists():
+            path = in_dir_path
+        elif linked_path:
+            path = Path(linked_path)
+            chosen = "linked"
+        else:
+            path = in_dir_path
+
         if not path.exists():
             raise FileNotFoundError(
-                f"Model not downloaded: {chosen}. Download it from ⚙ LLM tab first."
+                f"Model not downloaded: {chosen}. Download it from Settings / Brain first."
             )
 
         gpu_supported = bool(getattr(llama_cpp, "llama_supports_gpu_offload", lambda: False)())
@@ -127,7 +170,11 @@ class LocalLLM:
     @classmethod
     def instance(cls, model_key: str = None) -> "LocalLLM":
         with cls._lock:
-            target = _pick_downloaded_model(model_key or DEFAULT_MODEL)
+            linked = get_linked_gguf_path()
+            if (not model_key or model_key == DEFAULT_MODEL) and linked and not (MODELS_DIR / LOCAL_MODELS[DEFAULT_MODEL]["filename"]).exists():
+                target = "linked"
+            else:
+                target = _pick_downloaded_model(model_key or DEFAULT_MODEL)
             if cls._inst is None or cls._inst.model_key != target:
                 cls._inst = cls(target)
             return cls._inst

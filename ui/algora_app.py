@@ -203,6 +203,7 @@ class AlgoraWindow(
     _rl_train_done_sig = pyqtSignal(dict)
     _update_check_done_sig = pyqtSignal(object, str, bool)
     _update_ready_sig = pyqtSignal(object, bool)
+    _ui_call_sig = pyqtSignal(object)
 
     NAV_ITEMS = [
         ("home", "Home"),
@@ -368,6 +369,7 @@ class AlgoraWindow(
         self._rl_train_done_sig.connect(self._on_rl_sleep_train_done)
         self._update_check_done_sig.connect(self._on_update_check_done)
         self._update_ready_sig.connect(self._on_update_ready_popup)
+        self._ui_call_sig.connect(self._run_ui_callback)
 
         # Keyboard shortcuts
         QShortcut(QKeySequence("F1"), self).activated.connect(lambda: self._open_guidebook("quick_start"))
@@ -419,8 +421,11 @@ class AlgoraWindow(
         self._update_init_tmr = QTimer(self)
         self._update_init_tmr.setSingleShot(True)
         self._update_init_tmr.timeout.connect(self._maybe_auto_check_updates)
+        self._ollama_init_tmr = QTimer(self)
+        self._ollama_init_tmr.setSingleShot(True)
+        self._ollama_init_tmr.timeout.connect(self._probe_ollama_async)
         if app_inst is not None and app_inst.platformName().lower() not in ("offscreen", "minimal"):
-            QTimer.singleShot(800, self._probe_ollama_async)
+            self._ollama_init_tmr.start(800)
             self._update_init_tmr.start(2800)
 
     def _maybe_show_setup_wizard(self):
@@ -440,8 +445,14 @@ class AlgoraWindow(
         from ui.setup_wizard import SetupWizardDialog
         from voice.stt import get_stt_language
 
-        dlg = SetupWizardDialog(parent=self)
-        if dlg.exec():
+        self._setup_wizard_open = True
+        try:
+            dlg = SetupWizardDialog(parent=self)
+            accepted = bool(dlg.exec())
+        finally:
+            self._setup_wizard_open = False
+
+        if accepted:
             prov = get_provider()
             lang = get_stt_language()
             self._sync_mode_pill(prov)
@@ -451,6 +462,11 @@ class AlgoraWindow(
             self._sync_ambient_overlay()
             self._refresh_settings_tab()
             self.add_message("system", "[OK] Setup Wizard configuration saved.")
+
+        deferred = getattr(self, "_deferred_update_popup", None)
+        if deferred is not None and not self._closing:
+            self._deferred_update_popup = None
+            QTimer.singleShot(350, lambda inf=deferred: self._on_update_ready_popup(inf, False))
 
     def _open_guidebook(self, topic: str = "quick_start", show: bool = True) -> GuidebookDialog:
         """Open (or reuse) the English User Guidebook focused on a specific setup topic."""
@@ -572,6 +588,10 @@ class AlgoraWindow(
 
         self._pending_update = info
         self._sync_update_controls()
+        if not manual and getattr(self, "_setup_wizard_open", False):
+            # Wait cleanly until onboarding Setup Wizard closes before popping update dialog
+            self._deferred_update_popup = info
+            return
         if not manual:
             last_notified = str(get_setting("last_notified_update_version", "") or "").strip()
             if last_notified == info.latest_version:
@@ -697,6 +717,14 @@ class AlgoraWindow(
         else:
             self._run_text(q)
 
+    def _run_ui_callback(self, fn):
+        if self._closing or not callable(fn):
+            return
+        try:
+            fn()
+        except Exception:
+            pass
+
     def shutdown(self):
         """Stop all timers, audio threads, and background workers cleanly before closing."""
         if self._closing:
@@ -704,6 +732,23 @@ class AlgoraWindow(
         self._closing = True
         self._listening = False
         self._mic_session_id += 1
+        on_sd = getattr(self, "on_shutdown", None)
+        if callable(on_sd):
+            try:
+                on_sd()
+            except Exception:
+                pass
+        try:
+            from voice.tts import stop_speaking
+            stop_speaking()
+        except Exception:
+            pass
+        hw_panel = getattr(self, "_hw_panel", None)
+        if hw_panel is not None and hasattr(hw_panel, "_cancel_ev"):
+            try:
+                hw_panel._cancel_ev.set()
+            except Exception:
+                pass
         uc = getattr(self, "_update_cancel_ev", None)
         if uc is not None:
             uc.set()
@@ -731,7 +776,14 @@ class AlgoraWindow(
         tray = getattr(self, "_tray_icon", None)
         if tray is not None:
             tray.hide()
-        for tmr_attr in ("_clock_tmr", "_weather_init_tmr", "_setup_wizard_tmr", "_update_init_tmr", "_toast_tmr"):
+        for tmr_attr in (
+            "_clock_tmr",
+            "_weather_init_tmr",
+            "_setup_wizard_tmr",
+            "_update_init_tmr",
+            "_ollama_init_tmr",
+            "_toast_tmr",
+        ):
             tmr = getattr(self, tmr_attr, None)
             if tmr is not None and tmr.isActive():
                 tmr.stop()

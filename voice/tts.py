@@ -299,9 +299,13 @@ _current_voice = _legacy_saved if (_legacy_saved in VOICE_PROFILES or _legacy_sa
 _is_speaking = False
 _speaking_active = False
 _was_interrupted = False
+_tts_shutdown = False
+_stop_gen = 0
 _stop_event = threading.Event()
 _speak_lock = threading.Lock()
 _mixer_lock = threading.Lock()
+_pyttsx3_lock = threading.Lock()
+_active_pyttsx3_engine = None
 _active_stream_lock = threading.Lock()
 _active_stream_speaker = None
 _speech_level_cb = None
@@ -618,8 +622,9 @@ def reset_interrupt_flag():
 
 
 def stop_speaking():
-    """Interrupt any active TTS playback or StreamingSpeaker queue immediately."""
-    global _is_speaking, _speaking_active, _was_interrupted
+    """Interrupt any active TTS playback, pyttsx3 engine, or StreamingSpeaker queue immediately."""
+    global _is_speaking, _speaking_active, _was_interrupted, _stop_gen
+    _stop_gen += 1
     _was_interrupted = True
     _stop_event.set()
     with _active_stream_lock:
@@ -630,13 +635,45 @@ def stop_speaking():
         except Exception:
             pass
     try:
-        if pygame.mixer.get_init() and pygame.mixer.music.get_busy():
+        if pygame.mixer.get_init():
             pygame.mixer.music.stop()
     except Exception:
         pass
+    with _pyttsx3_lock:
+        eng = _active_pyttsx3_engine
+    if eng is not None:
+        try:
+            eng.stop()
+        except Exception:
+            pass
     _is_speaking = False
     _speaking_active = False
     _emit_speech_level(0.0)
+
+
+def shutdown_tts():
+    """Permanently silence TTS, block new playback, and tear down pygame mixer on app exit."""
+    global _tts_shutdown, _mixer_ready, _speech_level_cb, _subtitle_cb
+    _tts_shutdown = True
+    _speech_level_cb = None
+    _subtitle_cb = None
+    stop_speaking()
+    with _mixer_lock:
+        try:
+            if pygame.mixer.get_init():
+                pygame.mixer.music.stop()
+                pygame.mixer.music.unload()
+                pygame.mixer.quit()
+        except Exception:
+            pass
+        _mixer_ready = False
+
+
+def reset_tts_shutdown():
+    """Re-enable TTS playback cleanly (intended for automated tests after shutdown_tts)."""
+    global _tts_shutdown
+    _tts_shutdown = False
+    _stop_event.clear()
 
 
 def _has_bangla(text: str) -> bool:
@@ -980,7 +1017,7 @@ def _play_mp3_bytes(mp3_bytes: bytes, spoken_text: str = ""):
         _spoken_text_tls.value = ""
     if not spoken_text:
         spoken_text = tls_text or _lookup_mp3_spoken_text(mp3_bytes)
-    if not mp3_bytes or len(mp3_bytes) < _MIN_VALID_MP3_BYTES or _stop_event.is_set():
+    if not mp3_bytes or len(mp3_bytes) < _MIN_VALID_MP3_BYTES or _stop_event.is_set() or _tts_shutdown:
         return
     if not _ensure_mixer():
         return
@@ -1022,7 +1059,7 @@ def _play_mp3_bytes(mp3_bytes: bytes, spoken_text: str = ""):
 
         t_start = time.monotonic()
         while pygame.mixer.music.get_busy():
-            if _stop_event.is_set():
+            if _stop_event.is_set() or _tts_shutdown:
                 pygame.mixer.music.stop()
                 break
             pos_ms = -1.0
@@ -1104,7 +1141,7 @@ def _sanitize_for_speech(text: str) -> str:
 def speak(text: str, profile_override: str | None = None):
     """Thread-safe 3-Tier TTS with dual English/Bangla voices and Edge/Google/pyttsx3 failover."""
     global _is_speaking, _speaking_active, _was_interrupted
-    if not text or not text.strip():
+    if _tts_shutdown or not text or not text.strip():
         return
     clean = text.strip()
     print(f"[TTS] Algora: {clean}")
@@ -1113,6 +1150,8 @@ def speak(text: str, profile_override: str | None = None):
         return
 
     with _speak_lock:
+        if _tts_shutdown:
+            return
         _speaking_active = True
         _was_interrupted = False
         _stop_event.clear()
@@ -1169,6 +1208,8 @@ def speak(text: str, profile_override: str | None = None):
 
 def preview_voice(voice_or_alias: str):
     """Play a short live sample using any ShortName from voice_engine/voices.txt or alias."""
+    if _tts_shutdown:
+        return
     vid = _normalize_voice_id(voice_or_alias, _en_voice_id)
     prof = _profile_for_id(vid)
     short_label = vid.split("-")[-1].replace("Neural", "")
@@ -1261,6 +1302,7 @@ class StreamingSpeaker:
         self._buf = ""
         self._buf_lock = threading.Lock()
         self._q: queue.Queue[str | None] = queue.Queue()
+        self._init_gen = _stop_gen
         self._cancelled = False
         self._has_activity = False
         self._worker_started = False
@@ -1277,7 +1319,7 @@ class StreamingSpeaker:
 
     def _enqueue_sentence(self, text: str):
         cleaned = _sanitize_for_speech(text)
-        if not cleaned or self._cancelled:
+        if not cleaned or self._cancelled or _tts_shutdown or (_stop_gen != self._init_gen):
             return
         self._has_activity = True
         self._ensure_worker_started()
@@ -1297,14 +1339,14 @@ class StreamingSpeaker:
 
     def feed(self, delta: str):
         """Append streamed LLM text and enqueue any newly completed sentences immediately."""
-        if not delta or self._cancelled or _stop_event.is_set():
+        if not delta or self._cancelled or _tts_shutdown or (_stop_gen != self._init_gen):
             return
         with self._buf_lock:
             self._buf += delta
             sentences, rem = _pop_ready_sentences(self._buf)
             self._buf = rem
         for s in sentences:
-            if self._cancelled or _stop_event.is_set():
+            if self._cancelled or _tts_shutdown or (_stop_gen != self._init_gen):
                 break
             self._enqueue_sentence(s)
 
@@ -1322,7 +1364,7 @@ class StreamingSpeaker:
         explicit = bool(self._profile_override)
 
         with _speak_lock:
-            if self._cancelled:
+            if self._cancelled or _tts_shutdown or (_stop_gen != self._init_gen):
                 return
             with _active_stream_lock:
                 _active_stream_speaker = self
@@ -1336,7 +1378,7 @@ class StreamingSpeaker:
             saw_sentinel = False
 
             try:
-                while not self._cancelled and not _stop_event.is_set():
+                while not self._cancelled and not _tts_shutdown and not _stop_event.is_set():
                     if prefetched_fut is not None:
                         cur_text, cur_fut = prefetched_text, prefetched_fut
                         prefetched_text, prefetched_fut = None, None
@@ -1344,7 +1386,7 @@ class StreamingSpeaker:
                         if saw_sentinel:
                             break
                         cur_text = None
-                        while not self._cancelled and not _stop_event.is_set():
+                        while not self._cancelled and not _tts_shutdown and not _stop_event.is_set():
                             try:
                                 cur_text = self._q.get(timeout=0.08)
                                 break
@@ -1408,7 +1450,7 @@ class StreamingSpeaker:
         with self._buf_lock:
             tail = self._buf.strip()
             self._buf = ""
-        if tail and not self._cancelled and not _stop_event.is_set():
+        if tail and not self._cancelled and not _tts_shutdown and (_stop_gen == self._init_gen):
             self._enqueue_sentence(tail)
         if self._worker_started:
             if self._first_finish:
@@ -1430,7 +1472,9 @@ class StreamingSpeaker:
 
 
 def _speak_pyttsx3(text: str, gender: str = "female"):
-    global _is_speaking
+    global _is_speaking, _active_pyttsx3_engine
+    if _tts_shutdown:
+        return
     if _has_bangla(text):
         log("[TTS] Offline pyttsx3 lacks Bangla voice; skipping Bangla synthesis while offline.", "WARN")
     try:
@@ -1453,9 +1497,14 @@ def _speak_pyttsx3(text: str, gender: str = "female"):
             pass
         engine.setProperty("rate", 175)
         engine.setProperty("volume", 1.0)
-        engine.say(text)
-        engine.runAndWait()
+        with _pyttsx3_lock:
+            _active_pyttsx3_engine = engine
+        if not _tts_shutdown:
+            engine.say(text)
+            engine.runAndWait()
     except Exception as e:
         log(f"[pyttsx3 Error] {e}", "ERROR")
     finally:
+        with _pyttsx3_lock:
+            _active_pyttsx3_engine = None
         _is_speaking = False

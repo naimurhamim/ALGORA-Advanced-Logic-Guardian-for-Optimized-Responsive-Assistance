@@ -355,7 +355,12 @@ class VoiceViewMixin:
         self.add_message("system", msg)
 
     def _preview_voice(self, profile_key: str | None = None):
+        if self._closing:
+            return
+
         def _bg():
+            if self._closing:
+                return
             try:
                 from voice.tts import preview_voice
 
@@ -363,9 +368,11 @@ class VoiceViewMixin:
                 self.set_state("SPEAKING")
                 preview_voice(profile_key or "")
             except Exception as e:
-                self.add_message("system", f"Preview error: {e}")
+                if not self._closing:
+                    self.add_message("system", f"Preview error: {e}")
             finally:
                 self.mark_command_done(cooldown_sec=0.7)
-                self.set_state("LISTENING" if self._listening else "READY")
+                if not self._closing:
+                    self.set_state("LISTENING" if self._listening else "READY")
 
         threading.Thread(target=_bg, daemon=True).start()

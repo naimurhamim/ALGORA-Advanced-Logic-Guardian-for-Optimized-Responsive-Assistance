@@ -2241,6 +2241,11 @@ class BrainViewMixin:
             card.sync_from_router(is_active=(p == active))
 
         self._cards_empty_lbl.setVisible(len(desired) == 0)
+        if hasattr(self, "_oll_dir_lbl"):
+            from core.ollama_manager import resolve_ollama_models_dir
+
+            mdir_str = resolve_ollama_models_dir() or "Default (%USERPROFILE%\\.ollama\\models)"
+            self._oll_dir_lbl.setText(f"Models Folder: {mdir_str}")
         self._sync_usage_stats()
         self._sync_rl_dashboard()
 

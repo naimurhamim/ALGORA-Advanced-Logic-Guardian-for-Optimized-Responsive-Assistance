@@ -167,6 +167,31 @@ class SettingsViewMixin:
         brain_body.addLayout(b_row)
         lay.addWidget(brain_card)
 
+        # 1b. Smart PC Hardware Analyzer & Existing Local LLM Linker Card (0ms init, async scan)
+        from ui.hardware_advisor_widget import HardwareAdvisorPanel
+
+        hw_card, hw_body = _settings_glass_card(
+            "PC Hardware Analyzer && Smart Local LLM Installer",
+            "Scans CPU, RAM, GPU VRAM, free drives, and existing Ollama/LM Studio/GGUF models on your PC — installs or links the best local AI cleanly.",
+            "cpu",
+            help_tip=(
+                "Checks whether your PC runs local LLMs smoothly or needs a lightweight Cloud API first, "
+                "auto-detects models already downloaded on your computer (0 GB duplicate space), and lets you "
+                "install or switch storage drives in one click. What to do: Click Analyze My PC & Scan Local LLMs."
+            ),
+            guide_cb=self._open_guidebook,
+            guide_topic="api_and_gpu",
+            guide_tip="Open Hardware Analyzer & Local GPU setup guide.",
+        )
+
+        def _on_hw_cfg_changed(msg: str):
+            self.add_message("system", f"[OK] {msg}")
+            self._refresh_settings_tab()
+
+        self._hw_panel = HardwareAdvisorPanel(on_config_changed=_on_hw_cfg_changed)
+        hw_body.addWidget(self._hw_panel)
+        lay.addWidget(hw_card)
+
         # 2. User Profile & Addressing Style
         prof_card, prof_body = _settings_glass_card(
             "User Profile & Addressing Style",

@@ -722,6 +722,7 @@ class TestHeadlessPyQtUI(unittest.TestCase):
             os.path.join("ui", "ambient_wave_overlay.py"),
             os.path.join("ui", "quick_command_bar.py"),
             os.path.join("ui", "setup_wizard.py"),
+            os.path.join("ui", "hardware_advisor_widget.py"),
             os.path.join("ui", "guidebook_dialog.py"),
             os.path.join("ui", "update_dialog.py"),
             os.path.join("ui", "hex_hud.py"),
@@ -744,6 +745,7 @@ class TestHeadlessPyQtUI(unittest.TestCase):
             os.path.join("core", "plugin_manager.py"),
             os.path.join("core", "presets.py"),
             os.path.join("core", "ollama_manager.py"),
+            os.path.join("core", "hardware_advisor.py"),
             os.path.join("core", "personal_knowledge.py"),
             os.path.join("core", "self_learner.py"),
             os.path.join("core", "dataset_exporter.py"),
@@ -1117,6 +1119,8 @@ class TestTTSEngine(unittest.TestCase):
 
     def test_word_boundary_alignment_and_subtitle_callback(self):
         import voice.tts as tts
+
+        tts.reset_interrupt_flag()
 
         en_text = "My name is ALGORA. Ready now!"
         en_raw = [
@@ -5914,6 +5918,366 @@ class TestNeuralRLBrainStep2(unittest.TestCase):
         finally:
             if dlg is not None:
                 dlg.close()
+            if win is not None:
+                win.shutdown()
+                win.close()
+            _app.processEvents()
+
+    def test_hardware_advisor_tiers_low_end_warning_and_gpu_filter(self):
+        from core.hardware_advisor import (
+            classify_hardware_and_recommend,
+            evaluate_model_fit,
+            is_integrated_gpu_name,
+        )
+
+        # Integrated vs dedicated adapter classification
+        self.assertTrue(is_integrated_gpu_name("Intel(R) UHD Graphics 630"))
+        self.assertTrue(is_integrated_gpu_name("Intel(R) Iris(R) Xe Graphics"))
+        self.assertTrue(is_integrated_gpu_name("AMD Radeon(TM) Graphics"))
+        self.assertTrue(is_integrated_gpu_name("Microsoft Basic Display Adapter"))
+        self.assertFalse(is_integrated_gpu_name("NVIDIA GeForce RTX 3060 Laptop GPU"))
+        self.assertFalse(is_integrated_gpu_name("AMD Radeon RX 6700 XT"))
+        self.assertFalse(is_integrated_gpu_name("Intel(R) Arc(TM) A770 Graphics"))
+
+        # Tier 1: Low-End PC warning (<= 8 GB RAM, integrated GPU)
+        t1 = classify_hardware_and_recommend(
+            ram_gb=8.0,
+            cpu_name="Intel Core i3",
+            cpu_cores=4,
+            gpu_name="Intel(R) UHD Graphics",
+            vram_mb=128,
+            gpu_dedicated=False,
+        )
+        self.assertEqual(t1["tier"], "low_end")
+        self.assertTrue(t1["is_low_end"])
+        self.assertIn("Low-End", t1["low_end_warning"])
+        self.assertEqual(t1["recommended_mode"], "auto")
+        self.assertEqual(t1["recommended_model"], "")
+        self.assertTrue(all(m.get("advanced_only") for m in t1["recommended_models"]))
+
+        # Tier 2: Balanced CPU (16 GB RAM, 8 threads, no dedicated GPU)
+        t2 = classify_hardware_and_recommend(ram_gb=16.0, cpu_cores=8, gpu_dedicated=False)
+        self.assertEqual(t2["tier"], "balanced_cpu")
+        self.assertFalse(t2["is_low_end"])
+        self.assertEqual(t2["recommended_model"], "qwen2.5:3b")
+
+        # Tier 3: Entry GPU (4 GB VRAM, Ollama installed)
+        t3 = classify_hardware_and_recommend(
+            ram_gb=16.0, gpu_name="NVIDIA RTX 3050", gpu_vendor="nvidia", vram_mb=4096, gpu_dedicated=True, ollama_installed=True
+        )
+        self.assertEqual(t3["tier"], "entry_gpu")
+        self.assertEqual(t3["recommended_mode"], "ollama")
+        self.assertEqual(t3["recommended_model"], "qwen3:4b-instruct-2507-q4_K_M")
+
+        # Tier 4: Mid GPU (8 GB AMD VRAM)
+        t4 = classify_hardware_and_recommend(
+            ram_gb=16.0, gpu_name="AMD Radeon RX 6600", gpu_vendor="amd", vram_mb=8192, gpu_dedicated=True, ollama_installed=True
+        )
+        self.assertEqual(t4["tier"], "mid_gpu")
+        self.assertEqual(t4["recommended_model"], "qwen3:8b")
+
+        # Tier 5: Workstation GPU (16 GB VRAM)
+        t5 = classify_hardware_and_recommend(
+            ram_gb=32.0, gpu_name="NVIDIA RTX 4080", gpu_vendor="nvidia", vram_mb=16384, gpu_dedicated=True, ollama_installed=True
+        )
+        self.assertEqual(t5["tier"], "workstation_gpu")
+        self.assertEqual(t5["recommended_model"], "qwen3:14b")
+
+        # Fit rating checks
+        self.assertEqual(evaluate_model_fit(1.9, 16.0, 8192, True), "Fits Great")
+        self.assertEqual(evaluate_model_fit(9.0, 8.0, 0, False), "Too Heavy")
+
+    def test_hardware_advisor_existing_llm_scan_link_and_disk_guard(self):
+        import json as _json
+        from core.app_settings import get_setting, set_setting
+        from core.env_manager import ENV_FILE, get_env
+        from core.hardware_advisor import (
+            install_and_activate_ollama_model,
+            link_existing_gguf_file,
+            link_existing_ollama_model,
+            link_local_openai_server,
+            scan_existing_local_llms,
+        )
+        from core.llm_router import get_router
+        from core.local_llm import get_linked_gguf_path
+
+        saved_env_bytes = None
+        if os.path.exists(ENV_FILE):
+            with open(ENV_FILE, "rb") as _efh:
+                saved_env_bytes = _efh.read()
+        saved_environ = {
+            k: os.environ.get(k)
+            for k in ("OLLAMA_MODELS", "OLLAMA_MODEL", "CUSTOM_LLM_BASE_URL", "CUSTOM_LLM_API_KEY", "LOCAL_LLM_GGUF_PATH")
+        }
+        saved_settings = {
+            k: get_setting(k)
+            for k in ("llm_models", "custom_llm_base_url", "local_gguf_path", "llm_provider")
+        }
+
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                # Seed synthetic Ollama manifest & fake GGUF file in tmp
+                ol_root = os.path.join(tmp, "OllamaRoot")
+                mf_file = os.path.join(ol_root, "manifests", "registry.ollama.ai", "library", "qwen3", "4b-instruct-2507-q4_K_M")
+                os.makedirs(os.path.dirname(mf_file), exist_ok=True)
+                with open(mf_file, "w", encoding="utf-8") as fh:
+                    _json.dump({"layers": [{"size": int(2.4 * (1024 ** 3))}]}, fh)
+
+                gguf_file = os.path.join(tmp, "MyGGUF", "demo-q4.gguf")
+                os.makedirs(os.path.dirname(gguf_file), exist_ok=True)
+                with open(gguf_file, "wb") as fh:
+                    fh.write(b"GGUF_DEMO")
+
+                class _FakeResp:
+                    def __init__(self, code, payload):
+                        self.status_code = code
+                        self._payload = payload
+
+                    def json(self):
+                        return self._payload
+
+                def _fake_http_get(url, timeout=0.35):
+                    if "1234/v1/models" in str(url):
+                        return _FakeResp(200, {"data": [{"id": "qwen2.5-7b-instruct-mlx"}]})
+                    return _FakeResp(404, {})
+
+                with patch("core.hardware_advisor.httpx.get", side_effect=_fake_http_get):
+                    found = scan_existing_local_llms(
+                        extra_dirs=[ol_root, os.path.join(tmp, "MyGGUF")],
+                        probe_servers=True,
+                        hw={"ram_gb": 16.0, "vram_mb": 8192, "gpu_dedicated": True},
+                        disk_drives=[],
+                    )
+
+                sources_names = {(it["source"], it["name"]) for it in found}
+                self.assertIn(("ollama", "qwen3:4b-instruct-2507-q4_K_M"), sources_names)
+                self.assertIn(("gguf", "demo-q4.gguf"), sources_names)
+                self.assertIn(("lm_studio", "qwen2.5-7b-instruct-mlx"), sources_names)
+
+                # Link existing Ollama model (0 extra copy)
+                with patch("core.ollama_manager.is_ollama_running", return_value=False):
+                    ok_ol, _ = link_existing_ollama_model("qwen3:4b-instruct-2507-q4_K_M", models_dir=ol_root)
+                self.assertTrue(ok_ol)
+                self.assertEqual(os.path.normcase(get_env("OLLAMA_MODELS", "")), os.path.normcase(os.path.abspath(ol_root)))
+                self.assertEqual(get_router().get_models("ollama")[0], "qwen3:4b-instruct-2507-q4_K_M")
+
+                # Link existing GGUF file in-place (0 extra copy)
+                ok_gg, _ = link_existing_gguf_file(gguf_file, mode="link")
+                self.assertTrue(ok_gg)
+                self.assertEqual(os.path.normcase(get_linked_gguf_path() or ""), os.path.normcase(os.path.abspath(gguf_file)))
+                self.assertTrue(get_router()._local_model_available())
+
+                # Link LM Studio OpenAI server
+                ok_lm, _ = link_local_openai_server("http://127.0.0.1:1234/v1", "qwen2.5-7b-instruct-mlx", "LM Studio")
+                self.assertTrue(ok_lm)
+                self.assertTrue(bool(get_router().get_keys("custom")))
+                self.assertEqual(get_router().get_models("custom")[0], "qwen2.5-7b-instruct-mlx")
+
+                # Disk-space preflight rejection (3 GB free for 2.5 GB model needing 4.5 GB)
+                with patch(
+                    "core.hardware_advisor.query_disk_drives",
+                    return_value={"drives": [], "target_dir": tmp, "target_free_gb": 3.0, "suggested_alt_dir": r"D:\AlgoraModels"},
+                ):
+                    ok_low, msg_low = install_and_activate_ollama_model("qwen3:4b-instruct-2507-q4_K_M", estimated_size_gb=2.5)
+                self.assertFalse(ok_low)
+                self.assertIn("Not enough disk space", msg_low)
+                self.assertIn("AlgoraModels", msg_low)
+
+                # Unified 1-click pipeline: Ollama missing -> installs -> starts -> pulls -> activates
+                with (
+                    patch(
+                        "core.hardware_advisor.query_disk_drives",
+                        return_value={"drives": [], "target_dir": tmp, "target_free_gb": 50.0, "suggested_alt_dir": ""},
+                    ),
+                    patch("core.ollama_manager.find_ollama_exe", return_value=None),
+                    patch("core.ollama_manager.install_ollama_windows", return_value=(True, "Installed")) as m_inst,
+                    patch("core.ollama_manager.is_ollama_running", side_effect=[False, False, False]),
+                    patch("core.ollama_manager.ensure_ollama_running", return_value=True) as m_start,
+                    patch("core.ollama_manager.pull_ollama_model", return_value=(True, "Model ready.")) as m_pull,
+                ):
+                    ok_full, msg_full = install_and_activate_ollama_model("qwen2.5:3b", estimated_size_gb=1.9)
+                self.assertTrue(ok_full, msg_full)
+                m_inst.assert_called_once()
+                m_start.assert_called_once()
+                m_pull.assert_called_once()
+        finally:
+            if saved_env_bytes is None:
+                if os.path.exists(ENV_FILE):
+                    os.remove(ENV_FILE)
+            else:
+                with open(ENV_FILE, "wb") as fh:
+                    fh.write(saved_env_bytes)
+            for k, v in saved_environ.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+            for k, v in saved_settings.items():
+                set_setting(k, v)
+
+    def test_setup_wizard_deferred_finish_saves_and_settings_advisor_non_blocking(self):
+        from PyQt6.QtWidgets import QApplication
+        from core.app_settings import get_setting, set_setting
+        from core.env_manager import ENV_FILE, get_env
+        from core.learner import Learner
+        from ui.algora_app import AlgoraWindow
+        from ui.setup_wizard import SetupWizardDialog
+
+        saved_env_bytes = None
+        if os.path.exists(ENV_FILE):
+            with open(ENV_FILE, "rb") as _efh:
+                saved_env_bytes = _efh.read()
+        saved_setup = get_setting("setup_completed", False)
+        saved_prov = get_setting("llm_provider", "auto")
+        saved_lang = get_setting("stt_language", "auto")
+
+        _app = QApplication.instance() or QApplication(sys.argv)
+        try:
+            # Test 1: deferred hw_profile=None MUST still save when clicking Next/Finish on Step 3
+            set_setting("setup_completed", False)
+            with patch("ui.setup_wizard.detect_hardware_profile", return_value={
+                "tier": "low_end",
+                "tier_label": "Tier 1 -- Lightweight / Low-End PC",
+                "is_low_end": True,
+                "low_end_warning": "Low-End Hardware Notice: Use Free Cloud APIs.",
+                "ram_gb": 8.0,
+                "gpu_name": None,
+                "vram_mb": 0,
+                "ollama_installed": False,
+                "ollama_running": False,
+                "recommended_mode": "auto",
+                "recommended_model": "",
+                "recommended_models": [{"name": "qwen2.5:1.5b", "size_gb": 1.0, "badge": "Advanced CPU"}],
+                "existing_llms": [],
+                "recommendation_text": "Cloud recommended",
+            }):
+                dlg = SetupWizardDialog(parent=None, hw_profile=None)
+                try:
+                    dlg._name_inp.setText("DeferredTester")
+                    self.assertEqual(dlg._pages.currentIndex(), 0)
+                    dlg._go_next()
+                    self.assertEqual(dlg._pages.currentIndex(), 1)
+                    dlg._go_next()
+                    self.assertEqual(dlg._pages.currentIndex(), 2)
+                    dlg._go_next()  # Finish & Save on Step 3
+                    self.assertEqual(get_env("USER_NAME"), "DeferredTester")
+                    self.assertTrue(bool(get_setting("setup_completed", False)))
+                finally:
+                    dlg.close()
+
+            # Test 2: Low-End PC hides heavy/local install UI until override checkbox is checked
+            dlg_low = SetupWizardDialog(hw_profile={
+                "tier": "low_end",
+                "tier_label": "Tier 1 -- Low-End",
+                "is_low_end": True,
+                "low_end_warning": "Low-End Hardware Notice",
+                "ram_gb": 8.0,
+                "vram_mb": 0,
+                "ollama_installed": False,
+                "recommended_mode": "auto",
+                "recommended_model": "",
+                "recommended_models": [{"name": "qwen2.5:1.5b", "size_gb": 1.0}],
+                "existing_llms": [],
+                "recommendation_text": "Cloud first",
+            })
+            try:
+                self.assertFalse(dlg_low._wiz_low_end_frame.isHidden())
+                self.assertTrue(dlg_low._wiz_local_install_wrap.isHidden())
+                dlg_low._wiz_low_end_override_chk.setChecked(True)
+                self.assertFalse(dlg_low._wiz_local_install_wrap.isHidden())
+            finally:
+                dlg_low.close()
+
+            # Test 3: AlgoraWindow Settings page embeds HardwareAdvisorPanel with 0 synchronous Ollama calls
+            win = None
+            try:
+                with patch("core.ollama_manager.is_ollama_running", side_effect=AssertionError("Must not probe synchronously!")):
+                    win = AlgoraWindow(on_command=lambda _t: None, learner=Learner())
+                    settings_idx = getattr(win, "_settings_page_idx", 7)
+                    win._switch_page(settings_idx)
+                    self.assertTrue(hasattr(win, "_hw_panel"))
+                    self.assertTrue(hasattr(win._hw_panel, "_hw_analyze_btn"))
+            finally:
+                if win is not None:
+                    win.shutdown()
+                    win.close()
+                _app.processEvents()
+        finally:
+            if saved_env_bytes is None:
+                if os.path.exists(ENV_FILE):
+                    os.remove(ENV_FILE)
+            else:
+                with open(ENV_FILE, "wb") as fh:
+                    fh.write(saved_env_bytes)
+            set_setting("setup_completed", saved_setup)
+            set_setting("llm_provider", saved_prov)
+            set_setting("stt_language", saved_lang)
+
+    def test_shutdown_stops_audio_permanently_and_cross_thread_ui_dispatch(self):
+        from PyQt6.QtWidgets import QApplication
+        from core.learner import Learner
+        from ui.algora_app import AlgoraWindow
+        import voice.tts as tts
+
+        # 1. shutdown_tts() stops/quits mixer and permanently blocks subsequent speak() & StreamingSpeaker
+        fake_mixer_music = MagicMock()
+        try:
+            with (
+                patch.object(tts.pygame.mixer, "get_init", return_value=(24000, -16, 2)),
+                patch.object(tts.pygame.mixer, "music", fake_mixer_music),
+                patch.object(tts.pygame.mixer, "quit") as m_quit,
+                patch.object(tts, "_get_or_generate_mp3") as m_synth,
+            ):
+                tts.shutdown_tts()
+                fake_mixer_music.stop.assert_called()
+                fake_mixer_music.unload.assert_called()
+                m_quit.assert_called_once()
+                self.assertTrue(tts._tts_shutdown)
+
+                # Subsequent speak / preview / StreamingSpeaker after shutdown must be strict no-ops
+                tts.speak("Hello after shutdown!")
+                tts.preview_voice("ana")
+                sp = tts.StreamingSpeaker()
+                sp.feed("This sentence must never be synthesized after shutdown. ")
+                sp.finish(wait=False)
+                m_synth.assert_not_called()
+
+            # 2. stop_speaking() stops active pyttsx3 engine cleanly
+            fake_eng = MagicMock()
+            with tts._pyttsx3_lock:
+                tts._active_pyttsx3_engine = fake_eng
+            try:
+                tts.stop_speaking()
+                fake_eng.stop.assert_called_once()
+            finally:
+                with tts._pyttsx3_lock:
+                    tts._active_pyttsx3_engine = None
+        finally:
+            tts.reset_tts_shutdown()
+
+        # 3. AlgoraWindow.shutdown() + _ui_call_sig cross-thread dispatcher
+        _app = QApplication.instance() or QApplication(sys.argv)
+        win = None
+        try:
+            win = AlgoraWindow(on_command=lambda _t: None, learner=Learner())
+            called = []
+            win._ui_call_sig.emit(lambda: called.append("open"))
+            _app.processEvents()
+            self.assertEqual(called, ["open"])
+
+            sd_flags = []
+            win.on_shutdown = lambda: sd_flags.append(True)
+            with patch("voice.tts.stop_speaking") as m_stop_spk:
+                win.shutdown()
+            self.assertEqual(sd_flags, [True])
+            m_stop_spk.assert_called_once()
+            self.assertTrue(win._hw_panel._cancel_ev.is_set())
+
+            # Signals emitted during/after closing are dropped safely
+            win._ui_call_sig.emit(lambda: called.append("closed"))
+            _app.processEvents()
+            self.assertEqual(called, ["open"])
+        finally:
             if win is not None:
                 win.shutdown()
                 win.close()

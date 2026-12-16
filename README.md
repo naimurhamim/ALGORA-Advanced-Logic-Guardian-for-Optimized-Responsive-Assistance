@@ -8,7 +8,7 @@
 
 *A friendly Windows voice and desktop helper that understands **English, Bangla & Banglish**, handles everyday computer jobs **offline at zero API cost**, and **grows smarter from your habits** right on your own PC.*
 
-[![Version](https://img.shields.io/badge/Version-v2.0.0-00d4ff?style=for-the-badge)](https://github.com/naimurhamim/ALGORA-Advanced-Logic-Guardian-for-Optimized-Responsive-Assistance/releases/tag/v2.0)
+[![Version](https://img.shields.io/badge/Version-v2.1.0-00d4ff?style=for-the-badge)](https://github.com/naimurhamim/ALGORA-Advanced-Logic-Guardian-for-Optimized-Responsive-Assistance/releases/tag/v2.1.0)
 [![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011-0ea5e9?style=for-the-badge&logo=windows)](https://github.com/naimurhamim/ALGORA-Advanced-Logic-Guardian-for-Optimized-Responsive-Assistance/releases/latest)
 [![Offline Core](https://img.shields.io/badge/Offline%20Core-Zero%20API%20Tokens-10b981?style=for-the-badge)](#-what-is-algora)
 [![License](https://img.shields.io/badge/License-MIT-a855f7?style=for-the-badge)](LICENSE)
@@ -134,7 +134,7 @@ No coding skills or paid AI subscriptions required!
 > Want conversational cloud AI too? Open **Settings → AI Engines / DPAPI Vault**, paste a free API key (for example Gemini or Groq), and A.L.G.O.R.A encrypts it locally with Windows DPAPI.
 
 <details>
-<summary><strong>🛠️ For Developers: Run from Source, Run 110 Unit Tests, or Build the Windows Installer</strong></summary>
+<summary><strong>🛠️ For Developers: Run from Source, Run 114 Unit Tests, or Build the Windows Installer</strong></summary>
 
 1. **Clone the repository**
    ```bash
@@ -151,7 +151,7 @@ No coding skills or paid AI subscriptions required!
    ```powershell
    python run_algora.py
    ```
-4. **Run the automated verification suite (110 tests covering RL Brain, Auto Router, Updater & Safety Guards)**
+4. **Run the automated verification suite (114 tests covering RL Brain, Hardware Advisor, Auto Router, Updater & Safety Guards)**
    ```powershell
    python -m unittest test_algora_suite -v
    ```

@@ -517,6 +517,7 @@ class ToolsViewMixin:
             from voice.stt import get_stt_language
 
             ans = answer_factual(q, lang="en" if get_stt_language() == "en" else "bn") or "No instant summary found."
-            QTimer.singleShot(0, lambda: self._wiki_out.setText(ans) if not self._closing else None)
+            if not self._closing:
+                self._ui_call_sig.emit(lambda a=ans: self._wiki_out.setText(a))
 
         threading.Thread(target=_bg, daemon=True).start()

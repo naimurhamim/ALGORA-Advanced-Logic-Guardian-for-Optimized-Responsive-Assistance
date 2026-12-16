@@ -513,7 +513,8 @@ class KnowledgeViewMixin:
                     self.add_message("system", f"[FAIL] Persona model build failed: {res.get('error', 'unknown')}")
                 self._refresh_studio_status()
 
-            QTimer.singleShot(0, _done)
+            if not self._closing:
+                self._ui_call_sig.emit(_done)
 
         threading.Thread(target=_bg, daemon=True).start()
 
@@ -559,7 +560,8 @@ class KnowledgeViewMixin:
                     self.add_message("system", f"[FAIL] GGUF import failed: {res.get('error', 'unknown')}")
                 self._refresh_studio_status()
 
-            QTimer.singleShot(0, _done)
+            if not self._closing:
+                self._ui_call_sig.emit(_done)
 
         threading.Thread(target=_bg, daemon=True).start()
 
