@@ -20,7 +20,7 @@ import pyautogui
 from config import SCREENSHOT_DIR
 
 pyautogui.FAILSAFE = True
-pyautogui.PAUSE = 0.25
+pyautogui.PAUSE = 0.08
 
 
 def _desktop_dir() -> str:

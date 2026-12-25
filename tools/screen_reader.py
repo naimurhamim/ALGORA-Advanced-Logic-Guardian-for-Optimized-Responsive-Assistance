@@ -24,17 +24,13 @@ if os.path.exists(TESSERACT_PATH):
     pytesseract.pytesseract.tesseract_cmd = TESSERACT_PATH
 
 
-def _screenshot_to_base64(img: Image.Image, max_size: int = 1440) -> tuple[str, int, int, int, int]:
+def _screenshot_to_base64(img: Image.Image, max_size: int = 1280) -> tuple[str, int, int, int, int]:
     """PIL Image -> (base64_jpeg, resized_w, resized_h, orig_w, orig_h)."""
-    orig_w, orig_h = img.size
-    resized = img
-    if orig_w > max_size or orig_h > max_size:
-        ratio = min(max_size / orig_w, max_size / orig_h)
-        resized = img.resize((max(1, int(orig_w * ratio)), max(1, int(orig_h * ratio))), Image.LANCZOS)
-    rw, rh = resized.size
-    buf = io.BytesIO()
-    resized.save(buf, format="JPEG", quality=88)
-    b64 = base64.b64encode(buf.getvalue()).decode("utf-8")
+    from core.desktop_engine import downscale_fast, encode_jpeg_fast
+
+    resized, rw, rh, orig_w, orig_h = downscale_fast(img, max_edge=max_size)
+    raw_bytes = encode_jpeg_fast(resized, quality=75)
+    b64 = base64.b64encode(raw_bytes).decode("utf-8")
     return b64, rw, rh, orig_w, orig_h
 
 
@@ -174,73 +170,100 @@ class ScreenReader:
     def __init__(self):
         self._last_screenshot = None
         self._last_data = None
+        self.last_click_meta: dict | None = None
 
     def capture(self) -> Image.Image:
-        """Full primary monitor capture."""
-        try:
-            import mss
+        """Full primary monitor capture using thread-local high-speed MSS engine."""
+        from core.desktop_engine import capture_fast
 
-            with mss.mss() as sct:
-                monitor = sct.monitors[1]
-                raw = sct.grab(monitor)
-                img = Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
-                self._last_screenshot = img
-                return img
-        except Exception as e:
-            log(f"[ScreenReader] capture error: {e}", "ERROR")
-            img = pyautogui.screenshot()
-            self._last_screenshot = img
-            return img
+        img = capture_fast()
+        self._last_screenshot = img
+        return img
 
     def read_screen(self, region=None) -> dict:
-        """Run local Tesseract OCR on current screen (0 API tokens)."""
-        if not os.path.exists(TESSERACT_PATH):
-            return {"text": "", "words": [], "error": "Tesseract not installed"}
+        """Run local Tesseract OCR with Windows UIA semantic fallback (0 API tokens)."""
+        words: list[dict] = []
+        full_text = ""
+        ocr_error = ""
 
-        try:
-            img = self.capture()
-            if region:
-                x, y, w, h = region
-                img = img.crop((x, y, x + w, y + h))
+        if os.path.exists(TESSERACT_PATH):
+            try:
+                img = self.capture()
+                if region:
+                    x, y, w, h = region
+                    img = img.crop((x, y, x + w, y + h))
 
-            data = pytesseract.image_to_data(
-                img,
-                lang="eng+ben",
-                output_type=pytesseract.Output.DICT,
-                config="--psm 11",
-            )
+                data = pytesseract.image_to_data(
+                    img,
+                    lang="eng+ben",
+                    output_type=pytesseract.Output.DICT,
+                    config="--psm 11",
+                )
 
-            words = []
-            n = len(data["text"])
-            for i in range(n):
-                word = data["text"][i].strip()
-                conf = int(data["conf"][i])
-                if word and conf > 30:
-                    wx = data["left"][i]
-                    wy = data["top"][i]
-                    ww = data["width"][i]
-                    wh = data["height"][i]
-                    if region:
-                        wx += region[0]
-                        wy += region[1]
-                    words.append({
-                        "word": word,
-                        "x": wx,
-                        "y": wy,
-                        "w": ww,
-                        "h": wh,
-                        "cx": wx + ww // 2,
-                        "cy": wy + wh // 2,
-                        "conf": conf,
-                    })
+                n = len(data["text"])
+                for i in range(n):
+                    word = data["text"][i].strip()
+                    conf = int(data["conf"][i])
+                    if word and conf > 30:
+                        wx = data["left"][i]
+                        wy = data["top"][i]
+                        ww = data["width"][i]
+                        wh = data["height"][i]
+                        if region:
+                            wx += region[0]
+                            wy += region[1]
+                        words.append({
+                            "word": word,
+                            "x": wx,
+                            "y": wy,
+                            "w": ww,
+                            "h": wh,
+                            "cx": wx + ww // 2,
+                            "cy": wy + wh // 2,
+                            "conf": conf,
+                        })
 
-            full_text = " ".join(w["word"] for w in words)
-            self._last_data = {"text": full_text, "words": words}
-            log(f"[ScreenReader] OCR found {len(words)} words")
-            return self._last_data
-        except Exception as e:
-            log(f"[ScreenReader] OCR error: {e}", "ERROR")
-            return {"text": "", "words": [], "error": str(e)}
+                full_text = " ".join(w["word"] for w in words)
+                if words:
+                    self._last_data = {"text": full_text, "words": words, "source": "ocr"}
+                    log(f"[ScreenReader] OCR found {len(words)} words")
+                    return self._last_data
+            except Exception as e:
+                ocr_error = str(e)
+                log(f"[ScreenReader] OCR error: {e}", "ERROR")
+        else:
+            ocr_error = "Tesseract not installed"
+
+        # 0-token Windows UIA semantic fallback when Tesseract is absent or returned 0 words
+        if region is None:
+            try:
+                from core.desktop_engine import snapshot_foreground_uia
+
+                snap = snapshot_foreground_uia()
+                if snap.get("available") and snap.get("nodes"):
+                    uia_words = [
+                        {
+                            "word": n["name"],
+                            "x": n["x"],
+                            "y": n["y"],
+                            "w": n["w"],
+                            "h": n["h"],
+                            "cx": n["cx"],
+                            "cy": n["cy"],
+                            "conf": 99,
+                        }
+                        for n in snap["nodes"]
+                        if n.get("name") and n["name"] != "[Protected Field]"
+                    ]
+                    uia_text = (snap.get("text") or "").strip() or " ".join(w["word"] for w in uia_words)
+                    if uia_words or uia_text:
+                        self._last_data = {"text": uia_text, "words": uia_words, "source": "uia"}
+                        log(f"[ScreenReader] UIA semantic fallback extracted {len(uia_words)} nodes (0 API)")
+                        return self._last_data
+            except Exception as e:
+                log(f"[ScreenReader] UIA fallback error: {e}", "DEBUG")
+
+        return {"text": full_text, "words": words, "error": ocr_error or "No readable text found"}
 
     def find_and_click(self, query: str, threshold: int = 60) -> str:
         """Find text on screen via local OCR and click it (0 API)."""
@@ -416,14 +439,203 @@ class ScreenReader:
             return None
         return int(m.group(1)), int(m.group(2))
 
-    def find_and_click_vision(self, query: str) -> str:
-        """Try local OCR first for crisp exact matches (0 tokens); else Vision with rescaling."""
-        img = self.capture()
+    def _safe_capture_after(self, fallback_img: Image.Image) -> Image.Image:
+        """Capture post-action frame gracefully (handling mocked single-frame capture in tests)."""
+        try:
+            return self.capture()
+        except Exception:
+            return fallback_img
+
+    def _commit_grounded_click(
+        self,
+        *,
+        clean_q: str,
+        cx: int,
+        cy: int,
+        layer: str,
+        label: str,
+        confidence: float,
+        before_img: Image.Image,
+        digest: str,
+        before_hwnd: int,
+        bounds: tuple[int, int, int, int] | None = None,
+        cache_key_query: str | None = None,
+        reply_text: str = "ক্লিক করেছি।",
+        skip_policy: bool = False,
+    ) -> str:
+        from core.desktop_engine import get_grounding_cache, verify_roi_changed
+        from core.input_guard import tagged_click
+        from core.policy_gate import evaluate_action
+        from tools.window_manager import get_foreground_hwnd
+
+        target_label = (label or clean_q).strip()
+        if not skip_policy:
+            verdict = evaluate_action(
+                "screen_click",
+                params={"query": clean_q},
+                target_element={"name": target_label},
+            )
+            if verdict.decision == "confirm":
+                self.last_click_meta = {
+                    "query": clean_q,
+                    "layer": layer,
+                    "label": target_label,
+                    "cx": int(cx),
+                    "cy": int(cy),
+                    "blocked": True,
+                    "reason": verdict.reason,
+                }
+                return f"CONFIRM_ACTION:risky_click:{target_label}"
+
+        tagged_click(int(cx), int(cy))
+        after_img = self._safe_capture_after(before_img)
+        after_hwnd = get_foreground_hwnd(exclude_algora=True)
+        if bounds and len(bounds) == 4:
+            roi = (
+                max(0, int(bounds[0]) - 16),
+                max(0, int(bounds[1]) - 16),
+                int(bounds[2]) + 16,
+                int(bounds[3]) + 16,
+            )
+        else:
+            roi = (max(0, int(cx) - 80), max(0, int(cy) - 50), int(cx) + 80, int(cy) + 50)
+
+        verification = verify_roi_changed(
+            before_img,
+            after_img,
+            roi=roi,
+            before_hwnd=before_hwnd,
+            after_hwnd=after_hwnd,
+        )
+
+        cache_q = cache_key_query or clean_q
+        if layer != "cache" or verification.get("verdict") != "unchanged":
+            get_grounding_cache().put(
+                digest,
+                before_hwnd,
+                cache_q,
+                {
+                    "cx": int(cx),
+                    "cy": int(cy),
+                    "label": target_label,
+                    "layer": layer,
+                    "bounds": bounds,
+                },
+            )
+
+        self.last_click_meta = {
+            "query": clean_q,
+            "layer": layer,
+            "label": target_label,
+            "cx": int(cx),
+            "cy": int(cy),
+            "confidence": round(float(confidence), 3),
+            "verification": verification,
+            "hwnd": int(before_hwnd),
+        }
+        log(
+            f"[ScreenClick] layer={layer} target='{target_label[:35]}' "
+            f"({cx},{cy}) verify={verification.get('verdict')}"
+        )
+        return reply_text
+
+    def find_and_click_vision(self, query: str, skip_policy: bool = False) -> str:
+        """
+        4-Layer DeskDive-Inspired Grounded Click Engine:
+        1. GroundingCache hit (0ms, 0 API)
+        2. Windows UIA accessibility tree lookup (0 API)
+        3. Local Tesseract OCR / grouped text match (0 API)
+        4. Compact Vision LLM with coordinate rescaling (fallback only)
+        Followed by Tagged SendInput, PolicyGate guard, and 0-token ROI verification.
+        """
+        from core.desktop_engine import compute_frame_digest, find_uia_element, get_grounding_cache
+        from tools.window_manager import get_foreground_hwnd
+
+        clean_q = (query or "").strip()
+        if not clean_q:
+            return "কোনটা ক্লিক করব নাম বলুন।"
+
+        self.last_click_meta = None
+        before_img = self.capture()
+        digest = compute_frame_digest(before_img)
+        hwnd = get_foreground_hwnd(exclude_algora=True)
+        cache = get_grounding_cache()
+
+        # Layer 1: Frame-digest + HWND GroundingCache (0ms, 0 API)
+        cached = cache.get(digest, hwnd, clean_q)
+        if cached is not None:
+            return self._commit_grounded_click(
+                clean_q=clean_q,
+                cx=int(cached["cx"]),
+                cy=int(cached["cy"]),
+                layer="cache",
+                label=str(cached.get("label") or clean_q),
+                confidence=1.0,
+                before_img=before_img,
+                digest=digest,
+                before_hwnd=hwnd,
+                bounds=cached.get("bounds"),
+                skip_policy=skip_policy,
+            )
+
+        # Layer 2: Windows UIA accessibility tree (0 API)
+        uia_hit = find_uia_element(clean_q, hwnd=hwnd)
+        if uia_hit is not None:
+            return self._commit_grounded_click(
+                clean_q=clean_q,
+                cx=int(uia_hit["cx"]),
+                cy=int(uia_hit["cy"]),
+                layer="uia",
+                label=str(uia_hit.get("name") or clean_q),
+                confidence=float(uia_hit.get("score", 90.0)) / 100.0,
+                before_img=before_img,
+                digest=digest,
+                before_hwnd=hwnd,
+                bounds=uia_hit.get("bounds"),
+                skip_policy=skip_policy,
+            )
+
+        # Layer 3: Local OCR crisp fuzzy match before spending Vision tokens (0 API)
+        ocr_data = self.read_screen()
+        ocr_words = ocr_data.get("words") or []
+        best_ocr = None
+        best_ocr_score = 0
+        if ocr_words:
+            for grp in self._group_words(ocr_words):
+                score = max(
+                    fuzz.partial_ratio(clean_q.lower(), grp["text"].lower()),
+                    int(fuzz.WRatio(clean_q.lower(), grp["text"].lower())),
+                )
+                if score > best_ocr_score:
+                    best_ocr_score = score
+                    best_ocr = grp
+            if best_ocr and best_ocr_score >= 72:
+                bounds = (
+                    best_ocr["x"],
+                    best_ocr["y"],
+                    best_ocr["x"] + best_ocr["w"],
+                    best_ocr["y"] + best_ocr["h"],
+                )
+                return self._commit_grounded_click(
+                    clean_q=clean_q,
+                    cx=best_ocr["cx"],
+                    cy=best_ocr["cy"],
+                    layer="ocr",
+                    label=best_ocr["text"],
+                    confidence=best_ocr_score / 100.0,
+                    before_img=before_img,
+                    digest=digest,
+                    before_hwnd=hwnd,
+                    bounds=bounds,
+                    skip_policy=skip_policy,
+                )
+
+        # Layer 4: Compact Vision LLM fallback (1280px max, quality=75)
         result, rw, rh, ow, oh = _vision_query_with_dims(
-            img,
+            before_img,
             lambda w, h: (
                 f"This is a screenshot ({w}x{h} pixels). "
-                f"Find the UI element or text that best matches: '{query}'. "
+                f"Find the UI element or text that best matches: '{clean_q}'. "
                 f"Reply with ONLY: CLICK:x,y (center pixel coordinates in {w}x{h}). "
                 f"If not found, reply: NOTFOUND"
             ),
@@ -432,20 +644,98 @@ class ScreenReader:
         parsed = self._parse_click_coords(result)
         if parsed:
             cx, cy = rescale_coordinates(parsed[0], parsed[1], rw, rh, ow, oh)
-            log(f"[Vision] Clicking rescaled ({cx}, {cy})")
-            pyautogui.moveTo(cx, cy, duration=0.35)
-            time.sleep(0.15)
-            pyautogui.click(cx, cy)
-            return "ক্লিক করেছি।"
-        return self.find_and_click(query)
+            return self._commit_grounded_click(
+                clean_q=clean_q,
+                cx=cx,
+                cy=cy,
+                layer="vision",
+                label=clean_q,
+                confidence=0.85,
+                before_img=before_img,
+                digest=digest,
+                before_hwnd=hwnd,
+                skip_policy=skip_policy,
+            )
+
+        # Looser OCR retry before giving up
+        if best_ocr and best_ocr_score >= 58:
+            bounds = (
+                best_ocr["x"],
+                best_ocr["y"],
+                best_ocr["x"] + best_ocr["w"],
+                best_ocr["y"] + best_ocr["h"],
+            )
+            return self._commit_grounded_click(
+                clean_q=clean_q,
+                cx=best_ocr["cx"],
+                cy=best_ocr["cy"],
+                layer="ocr_loose",
+                label=best_ocr["text"],
+                confidence=best_ocr_score / 100.0,
+                before_img=before_img,
+                digest=digest,
+                before_hwnd=hwnd,
+                bounds=bounds,
+                skip_policy=skip_policy,
+            )
+        return self.find_and_click(clean_q)
 
     def click_youtube_video_vision(self, query: str) -> str:
-        img = self.capture()
+        """Grounded YouTube video click: GroundingCache -> UIA title link -> Vision -> OCR thumbnail offset."""
+        from core.desktop_engine import compute_frame_digest, find_uia_element, get_grounding_cache
+        from tools.window_manager import get_foreground_hwnd
+
+        clean_q = (query or "").strip()
+        if not clean_q:
+            return "কোন ভিডিওটি চালাব বলুন।"
+
+        self.last_click_meta = None
+        before_img = self.capture()
+        digest = compute_frame_digest(before_img)
+        hwnd = get_foreground_hwnd(exclude_algora=True)
+        yt_key = f"yt:{clean_q}"
+
+        cached = get_grounding_cache().get(digest, hwnd, yt_key)
+        if cached is not None:
+            return self._commit_grounded_click(
+                clean_q=clean_q,
+                cx=int(cached["cx"]),
+                cy=int(cached["cy"]),
+                layer="cache",
+                label=str(cached.get("label") or clean_q),
+                confidence=1.0,
+                before_img=before_img,
+                digest=digest,
+                before_hwnd=hwnd,
+                bounds=cached.get("bounds"),
+                cache_key_query=yt_key,
+                reply_text="চালিয়ে দিয়েছি।",
+                skip_policy=True,
+            )
+
+        uia_hit = find_uia_element(clean_q, hwnd=hwnd, threshold=75)
+        if uia_hit is not None:
+            return self._commit_grounded_click(
+                clean_q=clean_q,
+                cx=int(uia_hit["cx"]),
+                cy=int(uia_hit["cy"]),
+                layer="uia",
+                label=str(uia_hit.get("name") or clean_q),
+                confidence=float(uia_hit.get("score", 90.0)) / 100.0,
+                before_img=before_img,
+                digest=digest,
+                before_hwnd=hwnd,
+                bounds=uia_hit.get("bounds"),
+                cache_key_query=yt_key,
+                reply_text="চালিয়ে দিয়েছি।",
+                skip_policy=True,
+            )
+
         result, rw, rh, ow, oh = _vision_query_with_dims(
-            img,
+            before_img,
             lambda w, h: (
                 f"This is a YouTube screenshot ({w}x{h} pixels). "
-                f"Find the video thumbnail or title that best matches: '{query}'. "
+                f"Find the video thumbnail or title that best matches: '{clean_q}'. "
                 f"Reply with ONLY: CLICK:x,y (center coordinates in {w}x{h}). "
                 f"If not found, reply: NOTFOUND"
             ),
@@ -454,11 +744,21 @@ class ScreenReader:
         parsed = self._parse_click_coords(result)
         if parsed:
             cx, cy = rescale_coordinates(parsed[0], parsed[1], rw, rh, ow, oh)
-            pyautogui.moveTo(cx, cy, duration=0.4)
-            time.sleep(0.15)
-            pyautogui.click(cx, cy)
-            return "চালিয়ে দিয়েছি।"
-        return self.click_youtube_video(query)
+            return self._commit_grounded_click(
+                clean_q=clean_q,
+                cx=cx,
+                cy=cy,
+                layer="vision",
+                label=clean_q,
+                confidence=0.85,
+                before_img=before_img,
+                digest=digest,
+                before_hwnd=hwnd,
+                cache_key_query=yt_key,
+                reply_text="চালিয়ে দিয়েছি।",
+                skip_policy=True,
+            )
+        return self.click_youtube_video(clean_q)
 
     def debug_screenshot(self, save_path: str = "debug_ocr.png") -> str:
         try:

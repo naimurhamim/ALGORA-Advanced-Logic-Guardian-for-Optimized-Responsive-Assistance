@@ -262,6 +262,9 @@ class Brain:
                 on_step=self.on_step,
                 target_lang=eff_lang,
             )
+            if isinstance(response, str) and response.startswith(("CONFIRM_POWER:", "CONFIRM_ACTION:")):
+                act = response.split(":", 1)[1].strip()
+                response = self._ask_power_confirmation(act, eff_lang)
             router.record_zero_api_hit()
             self._finalize(
                 "rule_plan", text, response,
@@ -362,7 +365,7 @@ class Brain:
                 log(f"[brain] → AGENT ({eff_lang})")
                 response = self._agent_run(text, target_lang=eff_lang)
                 used_llm = True
-                if response.startswith("CONFIRM_POWER:"):
+                if response.startswith(("CONFIRM_POWER:", "CONFIRM_ACTION:")):
                     act = response.split(":", 1)[1].strip()
                     response = self._ask_power_confirmation(act, eff_lang)
                 elif self.rl_brain is not None:
@@ -730,11 +733,35 @@ class Brain:
         if action.startswith("scheduled_restart:"):
             secs = int(action.split(":", 1)[1])
             return self.system.schedule_shutdown(secs, restart=True, lang="en" if lang == "en" else "bn")
+        if action.startswith("risky_click:"):
+            lbl = action.split(":", 1)[1].strip()
+            from tools.screen_reader import ScreenReader
+
+            res = ScreenReader().find_and_click_vision(lbl, skip_policy=True)
+            if res == "ক্লিক করেছি।" and lang == "en":
+                return short_ack("done", "en")
+            return res
         return short_ack("ok", "en" if lang == "en" else "bn")
 
     def _ask_power_confirmation(self, action: str, lang: str) -> str:
-        self._pending_power = (action, time.time(), lang)
         h = get_honorific("en" if lang == "en" else "bn")
+        if action.startswith("protected_entry:"):
+            fld = action.split(":", 1)[1].strip() or "protected field"
+            if lang == "en":
+                return f"Focused field '{fld}' appears protected (password/PIN), {h}. Auto-typing into sensitive fields stays blocked for your safety."
+            return f"কার্সরটি '{fld}' পাসওয়ার্ড/নিরাপদ ঘরে আছে, {h}। নিরাপত্তার জন্য গোপন ঘরে অটো-টাইপ বন্ধ রাখা হয়েছে।"
+        if action.startswith("risky_hotkey:"):
+            hk = action.split(":", 1)[1].strip() or "shortcut"
+            if lang == "en":
+                return f"Blocked permanent delete shortcut '{hk}', {h} for safety."
+            return f"নিরাপত্তার জন্য স্থায়ী ডিলিট শর্টকাট '{hk}' বন্ধ রাখা হয়েছে, {h}।"
+
+        self._pending_power = (action, time.time(), lang)
+        if action.startswith("risky_click:"):
+            lbl = action.split(":", 1)[1].strip() or "button"
+            if lang == "en":
+                return f"'{lbl}' looks like a risky/irreversible action, {h}. Click it anyway? Say 'yes' within 15 seconds."
+            return f"'{lbl}' একটি ঝুঁকিপূর্ণ/স্থায়ী কাজ হতে পারে, {h}। তবুও ক্লিক করব? নিশ্চিত হলে ১৫ সেকেন্ডের মধ্যে 'হ্যাঁ' বলুন।"
         if action == "empty_recycle_bin":
             if lang == "en":
                 return f"Empty Recycle Bin permanently, {h}? Say 'yes' within 15 seconds."
@@ -917,6 +944,9 @@ class Brain:
             return get_weather(target or "Dhaka", lang="en" if is_en else "bn")
         if intent == "system_status":
             return self.system.get_system_status(lang="en" if is_en else "bn")
+        if intent == "system_diagnostics":
+            from core.desktop_engine import format_self_diagnostics
+            return format_self_diagnostics(lang="en" if is_en else "bn")
         if intent == "battery_status":
             return self.system.get_battery(lang="en" if is_en else "bn")
         if intent == "ip_info":
@@ -1252,12 +1282,24 @@ class Brain:
                     return f"আপনার সম্পর্কে যা জানি:\n{content.strip()}"
             return "এখনো আপনার সম্পর্কে কিছু সেভ করা নেই।" if not is_en else "No saved facts yet."
 
-        # ── Screen Reader / Click (Single unified handler) ────────
+        # ── Screen Reader / Click (4-Layer UIA-First + YouTube Aware) ────────
         if intent == "screen_click":
-            if target:
-                from tools.screen_reader import ScreenReader
-                return ScreenReader().click_youtube_video_vision(target)
-            return "কোনটা ক্লিক করব নাম বলুন।" if not is_en else "Specify what to click."
+            if not target:
+                return "কোনটা ক্লিক করব নাম বলুন।" if not is_en else "Specify what to click."
+            from tools.screen_reader import ScreenReader, _get_foreground_window_title
+
+            win_title = (_get_foreground_window_title() or "").lower()
+            rl = raw.lower()
+            sr = ScreenReader()
+            if "youtube" in win_title or any(k in rl for k in ("youtube", "ইউটিউব", "thumbnail", "থাম্বনেইল")):
+                res = sr.click_youtube_video_vision(target)
+            else:
+                res = sr.find_and_click_vision(target)
+            if isinstance(res, str) and res.startswith(("CONFIRM_POWER:", "CONFIRM_ACTION:")):
+                return self._ask_power_confirmation(res.split(":", 1)[1].strip(), "en" if is_en else "bn")
+            if is_en and res == "ক্লিক করেছি।":
+                return short_ack("done", "en")
+            return res
 
         if intent == "screen_read":
             from tools.screen_reader import ScreenReader

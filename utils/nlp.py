@@ -96,6 +96,11 @@ INTENT_MAP: dict[str, list[str]] = {
         "cpu কত", "ram কত", "মেমোরি কত", "কম্পিউটারের অবস্থা",
         "সিস্টেম স্ট্যাটাস", "system info", "hardware status",
     ],
+    "system_diagnostics": [
+        "self check", "algora self check", "system diagnostics",
+        "engine diagnostics", "engine status", "uia check",
+        "অ্যালগোরা চেক", "সেলফ চেক", "সিস্টেম চেক", "ইঞ্জিন স্ট্যাটাস",
+    ],
     "battery_status": [
         "battery", "ব্যাটারি", "ব্যাটারি কত", "চার্জ কত",
         "battery percentage", "battery status", "charge কত",

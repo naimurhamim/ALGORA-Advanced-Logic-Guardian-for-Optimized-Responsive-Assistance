@@ -9,6 +9,7 @@ Core capabilities:
 - Get active window title & robust focus via pywin32 fallback
 """
 
+import os
 import time
 from utils.logger import log
 
@@ -54,9 +55,9 @@ def focus_window(name) -> bool:
     try:
         if hasattr(w, "isMinimized") and w.isMinimized:
             w.restore()
-            time.sleep(0.2)
+            time.sleep(0.12)
         w.activate()
-        time.sleep(0.3)
+        time.sleep(0.14)
         return True
     except Exception as e:
         log(f"[wm] focus error: {e}", "DEBUG")
@@ -69,14 +70,14 @@ def focus_window(name) -> bool:
             if win32gui.IsIconic(hwnd):
                 win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
             win32gui.SetForegroundWindow(hwnd)
-            time.sleep(0.3)
+            time.sleep(0.14)
             return True
     except Exception as e:
         log(f"[wm] win32 fallback error: {e}", "DEBUG")
     return False
 
 
-def wait_for_window(name, timeout: float = 6.0, poll: float = 0.3):
+def wait_for_window(name, timeout: float = 6.0, poll: float = 0.12):
     """Wait until a window matching `name` (str or list[str]) appears."""
     deadline = time.time() + timeout
     names = [name] if isinstance(name, str) else list(name)
@@ -190,6 +191,92 @@ def minimize_algora() -> bool:
         if w is not None:
             return minimize_window(w)
     return False
+
+
+def _is_own_algora_hwnd(hwnd: int, title: str | None = None) -> bool:
+    """Return True strictly for ALGORA's own application windows (PID match or exact app title)."""
+    if not hwnd:
+        return False
+    try:
+        import win32process
+
+        _tid, pid = win32process.GetWindowThreadProcessId(int(hwnd))
+        if int(pid or 0) == os.getpid():
+            return True
+    except Exception:
+        pass
+    tl = (title or "").strip().lower()
+    if tl.startswith("a.l.g.o.r.a"):
+        return True
+    return tl in {
+        "algora",
+        "algora 2",
+        "algora 2.0",
+        "algora 2.1",
+        "algora 2.2",
+        "algora quick command",
+    }
+
+
+def get_foreground_hwnd(exclude_algora: bool = False) -> int:
+    """Return the exact Win32 HWND of the foreground (or top non-ALGORA visible) window."""
+    try:
+        import win32gui
+
+        hwnd = int(win32gui.GetForegroundWindow() or 0)
+        if hwnd and exclude_algora:
+            t = win32gui.GetWindowText(hwnd) or ""
+            if _is_own_algora_hwnd(hwnd, t):
+                hwnd = 0
+        if hwnd:
+            return hwnd
+        if exclude_algora:
+            found: list[int] = []
+            ignored = {"", "program manager", "default ime", "msctfime ui"}
+
+            def _cb(h, _extra):
+                if found:
+                    return
+                if win32gui.IsWindowVisible(h) and not win32gui.IsIconic(h):
+                    raw_t = win32gui.GetWindowText(h) or ""
+                    ttl = raw_t.strip().lower()
+                    if ttl and ttl not in ignored and not _is_own_algora_hwnd(h, raw_t):
+                        found.append(int(h))
+
+            win32gui.EnumWindows(_cb, None)
+            return found[0] if found else 0
+    except Exception:
+        pass
+    return 0
+
+
+def get_foreground_process_name(hwnd: int = 0) -> str:
+    """Resolve process executable name for the foreground or specified HWND cleanly."""
+    try:
+        import psutil
+        import win32process
+
+        h = int(hwnd or get_foreground_hwnd())
+        if not h:
+            return ""
+        _tid, pid = win32process.GetWindowThreadProcessId(h)
+        if pid and pid > 0:
+            return psutil.Process(int(pid)).name() or ""
+    except Exception:
+        pass
+    return ""
+
+
+def verify_foreground_hwnd(expected_hwnd: int) -> bool:
+    """Confirm the exact HWND still owns foreground focus before injecting sensitive input."""
+    if not expected_hwnd:
+        return True
+    try:
+        import win32gui
+
+        return int(win32gui.GetForegroundWindow() or 0) == int(expected_hwnd)
+    except Exception:
+        return True
 
 
 def get_active_window_title() -> str:

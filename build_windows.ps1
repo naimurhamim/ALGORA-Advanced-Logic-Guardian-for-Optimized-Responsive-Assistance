@@ -1,8 +1,8 @@
 <#
 .SYNOPSIS
-    1-Click Clean Windows Packager for A.L.G.O.R.A 2.1.0
-    Creates dist\ALGORA\ALGORA.exe, Output\ALGORA-2.1.0-Windows-Portable.zip,
-    Output\ALGORA-2.1.0-Windows-Setup.exe (when Inno Setup is installed), and Output\SHA256SUMS.txt.
+    1-Click Clean Windows Packager for A.L.G.O.R.A 2.2.0
+    Creates dist\ALGORA\ALGORA.exe, Output\ALGORA-2.2.0-Windows-Portable.zip,
+    Output\ALGORA-2.2.0-Windows-Setup.exe (when Inno Setup is installed), and Output\SHA256SUMS.txt.
 #>
 param(
     [switch]$SkipInstaller
@@ -76,7 +76,7 @@ New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 Get-ChildItem -Path $outDir -File -ErrorAction SilentlyContinue | Where-Object {
     $_.Name -like "ALGORA-*-Windows-Portable.zip" -or $_.Name -like "ALGORA-*-Windows-Setup.exe"
 } | Remove-Item -Force -ErrorAction SilentlyContinue
-$zipPath = Join-Path $outDir "ALGORA-2.1.0-Windows-Portable.zip"
+$zipPath = Join-Path $outDir "ALGORA-2.2.0-Windows-Portable.zip"
 if (Test-Path $zipPath) { Remove-Item -Force $zipPath }
 Compress-Archive -Path "$distDir\*" -DestinationPath $zipPath -CompressionLevel Optimal
 Write-Host "[OK] Created $zipPath"
@@ -98,7 +98,7 @@ if (-not $SkipInstaller) {
         Write-Host "[5/5] Compiling 1-Click Windows Setup (.exe) via Inno Setup..."
         & $iscc ".\installer\algora_setup.iss"
         if ($LASTEXITCODE -ne 0) { throw "Inno Setup build failed" }
-        Write-Host "[OK] Created Output\ALGORA-2.1.0-Windows-Setup.exe"
+        Write-Host "[OK] Created Output\ALGORA-2.2.0-Windows-Setup.exe"
     } else {
         Write-Host "[INFO] Inno Setup 6 (ISCC.exe) not found locally -- skipped Setup.exe creation."
         Write-Host "       Install once with: winget install -e --id JRSoftware.InnoSetup"

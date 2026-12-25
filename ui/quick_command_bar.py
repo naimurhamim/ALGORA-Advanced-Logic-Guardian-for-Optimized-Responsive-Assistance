@@ -295,6 +295,14 @@ class QuickCommandBar(QWidget):
         self.adjustSize()
         self._position_center()
         self.show()
+        try:
+            app_inst = QApplication.instance()
+            if app_inst is not None and app_inst.platformName().lower() not in ("offscreen", "minimal"):
+                from core.desktop_engine import exclude_window_from_capture
+
+                exclude_window_from_capture(int(self.winId()))
+        except Exception:
+            pass
         self.raise_()
         self.activateWindow()
         self._inp.setFocus()

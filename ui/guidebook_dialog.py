@@ -183,12 +183,15 @@ GUIDEBOOK_SECTIONS: list[dict] = [
         "steps": [
             "Open the Home tab and either type in the bottom command bar or click 'Click to Speak'.",
             "Keep the topbar language button on AUTO so you can speak naturally in English or Bangla anytime.",
+            "Smart Desktop Automation (v2.2.0): UI clicks check Grounding Cache -> Windows UI Automation -> Local OCR first at 0 API cost before using Vision, and verify results locally.",
+            "Instant Physical Takeover & Policy Gate: Moving your physical mouse or pressing Esc twice stops multi-step automation immediately; password fields and irreversible delete/pay actions ask confirmation first.",
             "While A.L.G.O.R.A is talking, click Interrupt (or press Esc) to stop speech immediately — or keep speaking with Voice Barge-In enabled.",
             "After any reply on Home, click Good or Wrong once to teach A.L.G.O.R.A whether the action matched what you wanted.",
             "Use keyboard shortcuts anytime: F1 (Guidebook), Ctrl+K (Quick Command Palette), Ctrl+M (Compact Mini-Mode), Ctrl+B (Sidebar), F4 (Mute Mic), Esc (Stop Speech/Scrolling), Ctrl+Q (Quit).",
         ],
         "examples": [
             '"open youtube"  or  "notepad kholo"',
+            '"self check"  (runs 0-API capture, UIA & cache diagnostics)',
             '"volume 40%"  /  "brightness 70%"',
             '"scroll down slowly"  then later  "stop scrolling"',
             '"remind me to stretch in 15 minutes"',

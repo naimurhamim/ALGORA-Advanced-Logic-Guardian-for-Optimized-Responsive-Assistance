@@ -183,6 +183,14 @@ class AmbientWaveOverlay(QWidget):
     def showEvent(self, event):
         super().showEvent(event)
         self._apply_win32_clickthrough()
+        try:
+            app_inst = QApplication.instance()
+            if app_inst is not None and app_inst.platformName().lower() not in ("offscreen", "minimal"):
+                from core.desktop_engine import exclude_window_from_capture
+
+                exclude_window_from_capture(int(self.winId()))
+        except Exception:
+            pass
 
     def sync_geometry(self):
         """Place the 3D holographic core cleanly in the bottom-right corner above the taskbar."""

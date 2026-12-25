@@ -8,7 +8,7 @@
 
 *A friendly Windows voice and desktop helper that understands **English, Bangla & Banglish**, handles everyday computer jobs **offline at zero API cost**, and **grows smarter from your habits** right on your own PC.*
 
-[![Version](https://img.shields.io/badge/Version-v2.1.0-00d4ff?style=for-the-badge)](https://github.com/naimurhamim/ALGORA-Advanced-Logic-Guardian-for-Optimized-Responsive-Assistance/releases/tag/v2.1.0)
+[![Version](https://img.shields.io/badge/Version-v2.2.0-00d4ff?style=for-the-badge)](https://github.com/naimurhamim/ALGORA-Advanced-Logic-Guardian-for-Optimized-Responsive-Assistance/releases/tag/v2.2.0)
 [![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011-0ea5e9?style=for-the-badge&logo=windows)](https://github.com/naimurhamim/ALGORA-Advanced-Logic-Guardian-for-Optimized-Responsive-Assistance/releases/latest)
 [![Offline Core](https://img.shields.io/badge/Offline%20Core-Zero%20API%20Tokens-10b981?style=for-the-badge)](#-what-is-algora)
 [![License](https://img.shields.io/badge/License-MIT-a855f7?style=for-the-badge)](LICENSE)
@@ -49,6 +49,7 @@ Here is why A.L.G.O.R.A is different from ordinary AI chatbots:
 | 🌱 **Self-Learning Kid Brain** | A tiny on-device Neural RL Brain (`0 GPU VRAM`) earns XP every time you click **Good** 👍 or **Wrong** 👎. | Grows through **4 stages** (*Infant → Toddler → Explorer → Autonomous*) so your daily habits run locally without AI APIs. |
 | 🔄 **Smart Auto Router** | Picks your fastest Cloud AI when deep reasoning is needed across **15** AI engines — and falls back to **Ollama / Local GGUF** if offline. | Never breaks mid-task when internet drops or a free API hits its limit. |
 | 🔐 **Privacy-First Vault** | Your notes, RL memory, and optional API keys stay on your Windows PC, locked with **Windows DPAPI encryption**. | Works out of the box with **0 API keys** — nothing private is uploaded unless you intentionally ask a cloud model. |
+| 🎯 **v2.2.0 UIA Desktop Engine** | DeskDive-inspired 4-layer clicking (`GroundingCache → Windows UIA → OCR → Vision`), `FrameGate`, local `PolicyGate`, and physical mouse/Double-Esc takeover. | Faster on-screen control at **0 Vision API tokens** when OS controls match, protected password typing, and capture-excluded overlays (`WDA_EXCLUDEFROMCAPTURE`). |
 
 ---
 
@@ -62,7 +63,7 @@ You don't have to memorize robot commands — speak or type normally!
 
 ### 🖥️ Control Your Computer *(0 API Cost)*
 - **Sound & Screen:** *"Volume 40%"*, *"Mute audio"*, *"Brightness barhao"*
-- **Apps & Web:** *"Open Notepad"*, *"YouTube khulo"*, *"Screenshot nao"*
+- **Apps & Web:** *"Open Notepad"*, *"YouTube khulo"*, *"Screenshot nao"*, *"Self check"* (0-API diagnostics)
 - **Hands-Free Scrolling:** *"Niche scroll koro"*, *"Stop scrolling"* (or press `Esc`)
 - **Quick Info & Tools:** *"What time is it?"*, *"Calculate 245 × 18"*, *"Set a 10 minute timer"*
 - **Safe Power Prompts:** Shutdown, restart, and sleep always confirm before running
@@ -134,7 +135,7 @@ No coding skills or paid AI subscriptions required!
 > Want conversational cloud AI too? Open **Settings → AI Engines / DPAPI Vault**, paste a free API key (for example Gemini or Groq), and A.L.G.O.R.A encrypts it locally with Windows DPAPI.
 
 <details>
-<summary><strong>🛠️ For Developers: Run from Source, Run 114 Unit Tests, or Build the Windows Installer</strong></summary>
+<summary><strong>🛠️ For Developers: Run from Source, Run 121 Unit Tests, or Build the Windows Installer</strong></summary>
 
 1. **Clone the repository**
    ```bash
@@ -151,7 +152,7 @@ No coding skills or paid AI subscriptions required!
    ```powershell
    python run_algora.py
    ```
-4. **Run the automated verification suite (114 tests covering RL Brain, Hardware Advisor, Auto Router, Updater & Safety Guards)**
+4. **Run the automated verification suite (121 tests covering RL Brain, UIA Desktop Engine, Physical Takeover, Policy Gate, Hardware Advisor, Auto Router & Safety Guards)**
    ```powershell
    python -m unittest test_algora_suite -v
    ```
@@ -210,6 +211,6 @@ No coding skills or paid AI subscriptions required!
 
 <div align="center">
 
-Made with ❤️ for fast, private, bilingual desktop AI • **A.L.G.O.R.A v2.0**
+Made with ❤️ for fast, private, bilingual desktop AI • **A.L.G.O.R.A v2.2.0**
 
 </div>

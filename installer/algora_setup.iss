@@ -2,7 +2,7 @@
 ; Created & Developed by MD Naimur Rashid
 
 #define MyAppName "A.L.G.O.R.A 2.0"
-#define MyAppVersion "2.1.0"
+#define MyAppVersion "2.2.0"
 #define MyAppPublisher "MD Naimur Rashid"
 #define MyAppExeName "ALGORA.exe"
 
@@ -19,7 +19,7 @@ LicenseFile=..\LICENSE
 SetupIconFile=..\assets\algora_icon.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 OutputDir=..\Output
-OutputBaseFilename=ALGORA-2.1.0-Windows-Setup
+OutputBaseFilename=ALGORA-2.2.0-Windows-Setup
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
